@@ -209,6 +209,12 @@ async def _ensure_assessment_columns(conn) -> None:
                 "ADD COLUMN IF NOT EXISTS negative_marking BOOLEAN NOT NULL DEFAULT FALSE"
             )
         )
+        await conn.execute(
+            text(
+                "ALTER TABLE batch_links "
+                "ADD COLUMN IF NOT EXISTS oa_exam_state_json JSONB NOT NULL DEFAULT '{}'::jsonb"
+            )
+        )
     else:
         res = await conn.execute(text("PRAGMA table_info(assessments)"))
         cols = {row[1] for row in res.fetchall()}
@@ -296,6 +302,10 @@ async def _ensure_assessment_columns(conn) -> None:
         if "negative_marking" not in cols_b:
             await conn.execute(
                 text("ALTER TABLE batch_links ADD COLUMN negative_marking BOOLEAN NOT NULL DEFAULT 0")
+            )
+        if "oa_exam_state_json" not in cols_b:
+            await conn.execute(
+                text("ALTER TABLE batch_links ADD COLUMN oa_exam_state_json TEXT NOT NULL DEFAULT '{}'")
             )
         res_c = await conn.execute(text("PRAGMA table_info(company_profiles)"))
         cols_c = {row[1] for row in res_c.fetchall()}
