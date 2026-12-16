@@ -280,6 +280,9 @@ async def join_batch_assessment(
         evaluation_weights=batch.evaluation_weights or {},
         assessment_mode=batch.assessment_mode,
         negative_marking=batch.negative_marking,
+        oa_exam_state_json={
+            "oa_section_mix": (batch.oa_exam_state_json or {}).get("oa_section_mix", "PURE_TECH")
+        },
         max_violations=batch.max_violations,
         status="PENDING",
     )
@@ -808,7 +811,8 @@ async def _get_or_create_oa_exam(
     if state.get("mcqs") and state.get("coding_problems"):
         return state
 
-    use_preset_cache = not (assessment.custom_topics_text or "").strip()
+    section_mix = str(state.get("oa_section_mix") or "PURE_TECH")
+    use_preset_cache = not (assessment.custom_topics_text or "").strip() and section_mix == "PURE_TECH"
     if use_preset_cache:
         stmt = select(CachedOAExam).where(
             CachedOAExam.curriculum_id == assessment.curriculum_id,
@@ -826,6 +830,7 @@ async def _get_or_create_oa_exam(
         topics=assessment.curriculum.parsed_topics_json or [],
         academic_year=assessment.academic_year,
         custom_topics_text=assessment.custom_topics_text,
+        oa_section_mix=section_mix,
     )
     _record_usage(
         assessment,

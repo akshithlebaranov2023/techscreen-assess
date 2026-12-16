@@ -123,6 +123,7 @@ class AssessmentCreateRequest(BaseModel):
     custom_company_name: str = Field(default="", max_length=120)
     evaluation_weights: Optional[EvaluationWeights] = None
     assessment_mode: Literal["OA_EXAM", "LIVE_INTERVIEW", "FULL_LOOP"] = "LIVE_INTERVIEW"
+    oa_section_mix: Literal["PURE_TECH", "APTITUDE_TECH"] = "PURE_TECH"
     negative_marking: bool = False
     max_violations: int = Field(default=3, ge=1, le=20)
     resume_raw_text: str = ""
@@ -195,6 +196,7 @@ class BatchLinkCreateRequest(BaseModel):
     custom_company_name: str = Field(default="", max_length=120)
     evaluation_weights: Optional[EvaluationWeights] = None
     assessment_mode: Literal["OA_EXAM", "LIVE_INTERVIEW", "FULL_LOOP"] = "LIVE_INTERVIEW"
+    oa_section_mix: Literal["PURE_TECH", "APTITUDE_TECH"] = "PURE_TECH"
     negative_marking: bool = False
     max_violations: int = Field(default=3, ge=1, le=20)
     max_uses: int = Field(default=20, ge=1, le=500)

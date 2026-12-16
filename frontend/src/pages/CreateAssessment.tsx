@@ -53,6 +53,16 @@ const QUICK_PRESET_CHIPS = [
   "System Design",
 ];
 
+const OA_DEFAULT_WEIGHTS = {
+  oa_exam: 35,
+  dsa: 35,
+  machine_coding_lld: 0,
+  cs_fundamentals: 15,
+  system_design: 0,
+  debugging_code_review: 15,
+  behavioral: 0,
+};
+
 export const CreateAssessment: React.FC = () => {
   const navigate = useNavigate();
 
@@ -71,6 +81,7 @@ export const CreateAssessment: React.FC = () => {
   // Shared configuration & Campus Calibration
   const [academicYear, setAcademicYear] = useState<"2nd Year" | "3rd Year" | "4th Year">("4th Year");
   const [assessmentMode, setAssessmentMode] = useState<"OA_EXAM" | "LIVE_INTERVIEW" | "FULL_LOOP">("LIVE_INTERVIEW");
+  const [oaSectionMix, setOaSectionMix] = useState<"PURE_TECH" | "APTITUDE_TECH">("PURE_TECH");
   const [negativeMarking, setNegativeMarking] = useState(false);
   const [interviewerName, setInterviewerName] = useState("Karthik Rao, Principal Engineer");
   const [durationMinutes, setDurationMinutes] = useState(45);
@@ -142,19 +153,68 @@ export const CreateAssessment: React.FC = () => {
     );
   };
 
+  const toOaWeights = (comp?: CompanyProfile) => {
+    if (!comp) return { ...OA_DEFAULT_WEIGHTS };
+    const oaSum =
+      (comp.oa_exam_weight || 0) +
+      comp.dsa_weight +
+      comp.cs_fundamentals_weight +
+      (comp.debugging_code_review_weight || 0);
+    if (oaSum <= 0) return { ...OA_DEFAULT_WEIGHTS };
+    const oa = Math.round(((comp.oa_exam_weight || 0) / oaSum) * 100);
+    const dsa = Math.round((comp.dsa_weight / oaSum) * 100);
+    const cs = Math.round((comp.cs_fundamentals_weight / oaSum) * 100);
+    const dbg = Math.max(0, 100 - oa - dsa - cs);
+    return {
+      oa_exam: oa,
+      dsa,
+      machine_coding_lld: 0,
+      cs_fundamentals: cs,
+      system_design: 0,
+      debugging_code_review: dbg,
+      behavioral: 0,
+    };
+  };
+
+  const toFullWeights = (comp?: CompanyProfile) => {
+    if (!comp) {
+      return {
+        oa_exam: 15,
+        dsa: 30,
+        machine_coding_lld: 10,
+        cs_fundamentals: 20,
+        system_design: 10,
+        debugging_code_review: 5,
+        behavioral: 10,
+      };
+    }
+    return {
+      oa_exam: comp.oa_exam_weight || 0,
+      dsa: comp.dsa_weight,
+      machine_coding_lld: comp.machine_coding_lld_weight || 0,
+      cs_fundamentals: comp.cs_fundamentals_weight,
+      system_design: comp.system_design_weight,
+      debugging_code_review: comp.debugging_code_review_weight || 0,
+      behavioral: comp.behavioral_weight,
+    };
+  };
+
+  const handleAssessmentModeChange = (nextMode: "OA_EXAM" | "LIVE_INTERVIEW" | "FULL_LOOP") => {
+    const prevMode = assessmentMode;
+    setAssessmentMode(nextMode);
+    if (nextMode === "OA_EXAM") {
+      setWeights({ ...OA_DEFAULT_WEIGHTS });
+    } else if (prevMode === "OA_EXAM") {
+      const found = companies.find((c) => c.id === selectedCompanyId);
+      setWeights(toFullWeights(found));
+    }
+  };
+
   const handleCompanyChange = (compId: number) => {
     setSelectedCompanyId(compId);
     const found = companies.find((c) => c.id === compId);
     if (found) {
-      setWeights({
-        oa_exam: found.oa_exam_weight || 0,
-        dsa: found.dsa_weight,
-        machine_coding_lld: found.machine_coding_lld_weight || 0,
-        cs_fundamentals: found.cs_fundamentals_weight,
-        system_design: found.system_design_weight,
-        debugging_code_review: found.debugging_code_review_weight || 0,
-        behavioral: found.behavioral_weight,
-      });
+      setWeights(assessmentMode === "OA_EXAM" ? toOaWeights(found) : toFullWeights(found));
     }
   };
 
@@ -168,16 +228,31 @@ export const CreateAssessment: React.FC = () => {
     weights.behavioral;
 
   const autoBalanceWeights = () => {
-    if (totalWeight <= 0) {
+    if (assessmentMode === "OA_EXAM") {
+      const oaTotal =
+        weights.oa_exam + weights.dsa + weights.cs_fundamentals + weights.debugging_code_review;
+      if (oaTotal <= 0) {
+        setWeights({ ...OA_DEFAULT_WEIGHTS });
+        return;
+      }
+      const oa = Math.round((weights.oa_exam / oaTotal) * 100);
+      const dsa = Math.round((weights.dsa / oaTotal) * 100);
+      const cs = Math.round((weights.cs_fundamentals / oaTotal) * 100);
+      const dbg = Math.max(0, 100 - oa - dsa - cs);
       setWeights({
-        oa_exam: 15,
-        dsa: 30,
-        machine_coding_lld: 10,
-        cs_fundamentals: 20,
-        system_design: 10,
-        debugging_code_review: 5,
-        behavioral: 10,
+        oa_exam: oa,
+        dsa,
+        machine_coding_lld: 0,
+        cs_fundamentals: cs,
+        system_design: 0,
+        debugging_code_review: dbg,
+        behavioral: 0,
       });
+      return;
+    }
+
+    if (totalWeight <= 0) {
+      setWeights(toFullWeights());
       return;
     }
     const oa = Math.round((weights.oa_exam / totalWeight) * 100);
@@ -296,6 +371,7 @@ export const CreateAssessment: React.FC = () => {
           custom_company_name: customCompanyName.trim(),
           evaluation_weights: weights,
           assessment_mode: assessmentMode,
+          oa_section_mix: oaSectionMix,
           negative_marking: negativeMarking,
           max_violations: maxViolations,
           max_uses: maxUses,
@@ -314,6 +390,7 @@ export const CreateAssessment: React.FC = () => {
           custom_company_name: customCompanyName.trim(),
           evaluation_weights: weights,
           assessment_mode: assessmentMode,
+          oa_section_mix: oaSectionMix,
           negative_marking: negativeMarking,
           max_violations: maxViolations,
           resume_raw_text: resumeRawText,
@@ -511,7 +588,7 @@ export const CreateAssessment: React.FC = () => {
                       <button
                         key={m.value}
                         type="button"
-                        onClick={() => setAssessmentMode(m.value)}
+                        onClick={() => handleAssessmentModeChange(m.value)}
                         className={`text-left p-3 rounded-lg border transition-colors cursor-pointer ${
                           active
                             ? "bg-slate-900 text-white border-slate-900"
@@ -530,6 +607,53 @@ export const CreateAssessment: React.FC = () => {
                     );
                   })}
                 </div>
+
+                {assessmentMode === "OA_EXAM" && (
+                  <div className="pt-2 space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700 block">
+                      OA Section 1 Mix
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {(
+                        [
+                          {
+                            value: "PURE_TECH",
+                            title: "Pure Technical MCQs",
+                            desc: "Product Company Style (Output Prediction, Complexity, OS/DBMS/SQL)",
+                          },
+                          {
+                            value: "APTITUDE_TECH",
+                            title: "Aptitude + Technical MCQs",
+                            desc: "TCS NQT / Campus Drive Style (Quant/Logic + CS + Code Output)",
+                          },
+                        ] as const
+                      ).map((mix) => {
+                        const active = oaSectionMix === mix.value;
+                        return (
+                          <button
+                            key={mix.value}
+                            type="button"
+                            onClick={() => setOaSectionMix(mix.value)}
+                            className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                              active
+                                ? "bg-blue-50 border-blue-500 ring-1 ring-blue-500"
+                                : "bg-slate-50/70 border-slate-200 hover:bg-slate-100/70"
+                            }`}
+                          >
+                            <div
+                              className={`text-xs font-bold ${
+                                active ? "text-blue-800" : "text-slate-900"
+                              }`}
+                            >
+                              {mix.title}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">{mix.desc}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {assessmentMode !== "LIVE_INTERVIEW" && (
                   <label className="inline-flex items-center gap-2 pt-1.5 text-xs text-slate-700 cursor-pointer">
@@ -640,18 +764,20 @@ export const CreateAssessment: React.FC = () => {
                   </>
                 )}
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Interviewer Persona Name & Title
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={interviewerName}
-                    onChange={(e) => setInterviewerName(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                </div>
+                {assessmentMode !== "OA_EXAM" && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Interviewer Persona Name & Title
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={interviewerName}
+                      onChange={(e) => setInterviewerName(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -755,16 +881,22 @@ export const CreateAssessment: React.FC = () => {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {(
-                    [
-                      { key: "oa_exam", label: "OA Exam %" },
-                      { key: "dsa", label: "DSA %" },
-                      { key: "machine_coding_lld", label: "LLD / Machine %" },
-                      { key: "cs_fundamentals", label: "CS Core %" },
-                      { key: "system_design", label: "Sys Design %" },
-                      { key: "debugging_code_review", label: "Debugging %" },
-                      { key: "behavioral", label: "Behavioral %" },
-                    ] as const
+                  {(assessmentMode === "OA_EXAM"
+                    ? ([
+                        { key: "oa_exam", label: "Technical/Aptitude MCQs %" },
+                        { key: "dsa", label: "DSA Coding %" },
+                        { key: "debugging_code_review", label: "Debugging %" },
+                        { key: "cs_fundamentals", label: "CS Core / SQL %" },
+                      ] as const)
+                    : ([
+                        { key: "oa_exam", label: "OA Exam %" },
+                        { key: "dsa", label: "DSA %" },
+                        { key: "machine_coding_lld", label: "LLD / Machine %" },
+                        { key: "cs_fundamentals", label: "CS Core %" },
+                        { key: "system_design", label: "Sys Design %" },
+                        { key: "debugging_code_review", label: "Debugging %" },
+                        { key: "behavioral", label: "Behavioral %" },
+                      ] as const)
                   ).map((item) => (
                     <div
                       key={item.key}
@@ -859,8 +991,9 @@ export const CreateAssessment: React.FC = () => {
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                   <p className="text-[11px] text-slate-500">
-                    80%+ of Karthik Rao's technical questions and coding problem will target these
-                    topics + selected tracks.
+                    {assessmentMode === "OA_EXAM"
+                      ? "80%+ of OA Technical MCQs and Coding problems will target these topics."
+                      : "80%+ of Karthik Rao's technical questions and coding problem will target these topics + selected tracks."}
                   </p>
                 </div>
               </div>

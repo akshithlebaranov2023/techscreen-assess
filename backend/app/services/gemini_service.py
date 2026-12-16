@@ -1013,18 +1013,30 @@ async def generate_oa_exam(
     topics: list[dict[str, Any]],
     academic_year: str = "4th Year",
     custom_topics_text: str = "",
+    oa_section_mix: str = "PURE_TECH",
 ) -> tuple[dict[str, Any], dict[str, int]]:
     """Generate all OA Exam MCQs + 2 Coding/Debugging problems in ONE call (max_output_tokens=1200)."""
     priority_topics = _extract_priority_topics(topics, custom_topics_text)
     cal = get_year_calibration(academic_year)
+
+    if oa_section_mix == "APTITUDE_TECH":
+        mcq_instruction = (
+            "- 6 Section A MCQs (TCS NQT / Campus Drive mix: 2 Quantitative/Logical Aptitude + "
+            "2 CS Fundamentals + 2 Code Output Prediction), each with 4 concise options, correct_index (0-3), short explanation.\n"
+        )
+    else:
+        mcq_instruction = (
+            "- 6 Section A MCQs (Product Company pure technical mix: Code Output Prediction, Complexity, "
+            "CS Fundamentals/SQL/OS, and Debugging—zero generic quantitative puzzles), each with 4 concise options, correct_index (0-3), short explanation.\n"
+        )
 
     prompt = (
         f"Generate ONE complete Online Assessment (OA) for {company_name} ({academic_year}, {cal['coding_level']}). "
         f"Style: {company_style_prompt[:140]}. Notes: {custom_notes[:140]}. "
         f"Topics (>=80% adherence): {json.dumps(priority_topics[:6])}.\n"
         "Include:\n"
-        "- 6 Section A MCQs (mix of Aptitude, CS Fundamentals, Code Output Prediction), each with 4 concise options, correct_index (0-3), short explanation.\n"
-        "- 2 Section B problems (1 CODING + 1 DEBUGGING 'Fix the Bug' with broken starter_code), each reading stdin and printing stdout, with 2 visible + 2 hidden test_cases.\n"
+        + mcq_instruction
+        + "- 2 Section B problems (1 CODING + 1 DEBUGGING 'Fix the Bug' with broken starter_code), each reading stdin and printing stdout, with 2 visible + 2 hidden test_cases.\n"
         'Return strict JSON: {"mcqs":[{"id":"q1","category":"Output Prediction|CS Core|Aptitude","topic":"str","question":"str","options":["A","B","C","D"],"correct_index":0,"explanation":"str"}],'
         '"coding_problems":[{"id":"p1","problem_type":"CODING|DEBUGGING","problem_title":"str","problem_statement":"str","constraints":["str"],'
         '"examples":[{"input":"str","output":"str"}],"starter_code":{"python":"str","cpp":"str","java":"str"},'
@@ -1046,13 +1058,14 @@ async def generate_oa_exam(
     ):
         return data, usage
 
-    return _default_oa_exam(company_name, academic_year, priority_topics), usage
+    return _default_oa_exam(company_name, academic_year, priority_topics, oa_section_mix), usage
 
 
 def _default_oa_exam(
     company_name: str,
     academic_year: str,
     priority_topics: list[str],
+    oa_section_mix: str = "PURE_TECH",
 ) -> dict[str, Any]:
     """Deterministic campus-calibrated OA exam fallback (6 MCQs + 1 Coding + 1 Debugging)."""
     focus = priority_topics[0] if priority_topics else "Data Structures & Algorithms"
@@ -1170,12 +1183,24 @@ def _default_oa_exam(
         },
         {
             "id": "q6",
-            "category": "Aptitude",
-            "topic": "Quantitative Reasoning",
-            "question": "A microservice handles 120 requests/sec. After an optimization reduces latency by 25%, how many requests/sec can each worker process assuming full CPU saturation?",
-            "options": ["145 req/s", "150 req/s", "160 req/s", "180 req/s"],
-            "correct_index": 2,
-            "explanation": "Reducing per-request time to 0.75x increases throughput to 120 / 0.75 = 160 req/s.",
+            "category": "Aptitude" if oa_section_mix == "APTITUDE_TECH" else "Output Prediction",
+            "topic": "Quantitative Reasoning" if oa_section_mix == "APTITUDE_TECH" else "OOP & Runtime Dispatch",
+            "question": (
+                "A microservice handles 120 requests/sec. After an optimization reduces latency by 25%, how many requests/sec can each worker process assuming full CPU saturation?"
+                if oa_section_mix == "APTITUDE_TECH"
+                else "In Java/C++, what is the output if a Base reference holding a Derived instance invokes an overridden virtual method without 'super'?"
+            ),
+            "options": (
+                ["145 req/s", "150 req/s", "160 req/s", "180 req/s"]
+                if oa_section_mix == "APTITUDE_TECH"
+                else ["Compile-time Base method runs", "Runtime Derived override runs", "NullPointerException at runtime", "Base static block runs"]
+            ),
+            "correct_index": 2 if oa_section_mix == "APTITUDE_TECH" else 1,
+            "explanation": (
+                "Reducing per-request time to 0.75x increases throughput to 120 / 0.75 = 160 req/s."
+                if oa_section_mix == "APTITUDE_TECH"
+                else "Dynamic dispatch resolves overridden instance methods using the runtime object type."
+            ),
         },
     ]
 

@@ -301,6 +301,7 @@ async def create_assessment(
         evaluation_weights=weights_dict,
         assessment_mode=payload.assessment_mode,
         negative_marking=payload.negative_marking,
+        oa_exam_state_json={"oa_section_mix": payload.oa_section_mix},
         max_violations=payload.max_violations,
         status="PENDING",
     )
@@ -452,6 +453,7 @@ async def create_batch_link(
         evaluation_weights=weights_dict,
         assessment_mode=payload.assessment_mode,
         negative_marking=payload.negative_marking,
+        oa_exam_state_json={"oa_section_mix": payload.oa_section_mix},
         max_violations=payload.max_violations,
         max_uses=payload.max_uses,
     )
