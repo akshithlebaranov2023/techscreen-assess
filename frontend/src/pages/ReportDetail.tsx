@@ -277,58 +277,110 @@ export const ReportDetail: React.FC = () => {
       )}
 
       {/* OA Exam Section A Breakdown (when OA_EXAM or FULL_LOOP was taken) */}
-      {assessment.oa_exam_state_json?.oa_submitted && (
-        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3 print-break-inside-avoid">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Online Assessment (OA) Breakdown
-            </h3>
-            <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-              <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
-                MCQ: {assessment.oa_exam_state_json.mcq_score} /{" "}
-                {assessment.oa_exam_state_json.mcq_max_score} (
-                {assessment.oa_exam_state_json.mcq_accuracy}%)
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200 font-semibold">
-                OA Coding: {assessment.oa_exam_state_json.coding_score}%
-              </span>
-              <span
-                className={`px-2.5 py-0.5 rounded-full border font-semibold ${
-                  assessment.oa_exam_state_json.oa_cutoff_passed
-                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                    : "bg-amber-50 text-amber-700 border-amber-200"
-                }`}
-              >
-                OA Overall: {assessment.oa_exam_state_json.overall_oa_score}/100
-              </span>
-            </div>
-          </div>
+      {assessment.oa_exam_state_json?.oa_submitted && (() => {
+        const oaState = assessment.oa_exam_state_json!;
+        const mcqsList = Array.isArray(oaState.mcq_breakdown) ? oaState.mcq_breakdown : [];
+        const computeSec = (key: "QUANT" | "REASONING" | "TECHNICAL") => {
+          const pre = oaState.section_breakdown?.[key];
+          if (pre && pre.total > 0) return pre;
+          const matching = mcqsList.filter((q) => {
+            const cat = (q.category || "").toUpperCase();
+            if (key === "QUANT") return cat.includes("QUANT") || cat.includes("APTITUDE");
+            if (key === "REASONING") return cat.includes("REASON") || cat.includes("LOGIC");
+            return !cat.includes("QUANT") && !cat.includes("APTITUDE") && !cat.includes("REASON") && !cat.includes("LOGIC");
+          });
+          const total = matching.length;
+          const correct = matching.filter((m) => m.is_correct).length;
+          return { correct, total, accuracy: total > 0 ? Math.round((correct / total) * 1000) / 10 : null };
+        };
+        const quantStats = computeSec("QUANT");
+        const reasonStats = computeSec("REASONING");
+        const techStats = computeSec("TECHNICAL");
 
-          {Array.isArray(assessment.oa_exam_state_json.mcq_breakdown) && (
-            <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
-              {assessment.oa_exam_state_json.mcq_breakdown.map((q, idx) => (
-                <div key={q.id} className="px-4 py-2.5 text-xs flex flex-col gap-1 bg-white">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-800">
-                      Q{idx + 1} [{q.category} • {q.topic}]: {q.question}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded font-semibold shrink-0 ${
-                        q.is_correct
-                          ? "bg-emerald-50 text-emerald-700"
-                          : "bg-red-50 text-red-700"
-                      }`}
-                    >
-                      {q.is_correct ? "Correct" : q.chosen_index === null ? "Skipped" : "Incorrect"}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-500">{q.explanation}</div>
-                </div>
-              ))}
+        return (
+          <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3 print-break-inside-avoid">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Online Assessment (OA) Breakdown
+              </h3>
+              <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
+                  MCQ Total: {oaState.mcq_score} / {oaState.mcq_max_score} ({oaState.mcq_accuracy}%)
+                </span>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full border font-semibold ${
+                    oaState.oa_cutoff_passed
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-amber-50 text-amber-700 border-amber-200"
+                  }`}
+                >
+                  OA Overall: {oaState.overall_oa_score}/100
+                </span>
+              </div>
             </div>
-          )}
-        </div>
-      )}
+
+            {/* Sectional Accuracy Pills */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs tabular-nums">
+              <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2">
+                <span className="text-[11px] font-medium text-amber-800 block">
+                  Quantitative Aptitude
+                </span>
+                <span className="text-sm font-bold text-slate-900">
+                  {quantStats.total > 0 ? `${quantStats.accuracy}% (${quantStats.correct}/${quantStats.total})` : "N/A"}
+                </span>
+              </div>
+              <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2">
+                <span className="text-[11px] font-medium text-blue-800 block">
+                  Logical Reasoning
+                </span>
+                <span className="text-sm font-bold text-slate-900">
+                  {reasonStats.total > 0 ? `${reasonStats.accuracy}% (${reasonStats.correct}/${reasonStats.total})` : "N/A"}
+                </span>
+              </div>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2">
+                <span className="text-[11px] font-medium text-emerald-800 block">
+                  Technical MCQs
+                </span>
+                <span className="text-sm font-bold text-slate-900">
+                  {techStats.total > 0 ? `${techStats.accuracy}% (${techStats.correct}/${techStats.total})` : "N/A"}
+                </span>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <span className="text-[11px] font-medium text-slate-600 block">
+                  Coding Pass Rate
+                </span>
+                <span className="text-sm font-bold text-slate-900">
+                  {oaState.coding_score ?? 0}%
+                </span>
+              </div>
+            </div>
+
+            {mcqsList.length > 0 && (
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+                {mcqsList.map((q, idx) => (
+                  <div key={q.id} className="px-4 py-2.5 text-xs flex flex-col gap-1 bg-white">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-800">
+                        Q{idx + 1} [{q.category} • {q.topic}]: {q.question}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded font-semibold shrink-0 ${
+                          q.is_correct
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-red-50 text-red-700"
+                        }`}
+                      >
+                        {q.is_correct ? "Correct" : q.chosen_index === null ? "Skipped" : "Incorrect"}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500">{q.explanation}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Assessment Integrity & Proctoring Scorecard */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3 print-break-inside-avoid">

@@ -123,7 +123,8 @@ class AssessmentCreateRequest(BaseModel):
     custom_company_name: str = Field(default="", max_length=120)
     evaluation_weights: Optional[EvaluationWeights] = None
     assessment_mode: Literal["OA_EXAM", "LIVE_INTERVIEW", "FULL_LOOP"] = "LIVE_INTERVIEW"
-    oa_section_mix: Literal["PURE_TECH", "APTITUDE_TECH"] = "PURE_TECH"
+    oa_pattern: Literal["CAMPUS_STANDARD", "PRODUCT_TECH"] = "CAMPUS_STANDARD"
+    oa_section_mix: Optional[Literal["PURE_TECH", "APTITUDE_TECH"]] = None
     negative_marking: bool = False
     max_violations: int = Field(default=3, ge=1, le=20)
     resume_raw_text: str = ""
@@ -152,6 +153,7 @@ class AssessmentSummaryOut(BaseModel):
     custom_company_name: str = ""
     evaluation_weights: dict[str, int] = Field(default_factory=dict)
     assessment_mode: str = "LIVE_INTERVIEW"
+    oa_pattern: str = "CAMPUS_STANDARD"
     negative_marking: bool = False
     oa_exam_state_json: dict[str, Any] = Field(default_factory=dict)
     max_violations: int = 3
@@ -196,7 +198,8 @@ class BatchLinkCreateRequest(BaseModel):
     custom_company_name: str = Field(default="", max_length=120)
     evaluation_weights: Optional[EvaluationWeights] = None
     assessment_mode: Literal["OA_EXAM", "LIVE_INTERVIEW", "FULL_LOOP"] = "LIVE_INTERVIEW"
-    oa_section_mix: Literal["PURE_TECH", "APTITUDE_TECH"] = "PURE_TECH"
+    oa_pattern: Literal["CAMPUS_STANDARD", "PRODUCT_TECH"] = "CAMPUS_STANDARD"
+    oa_section_mix: Optional[Literal["PURE_TECH", "APTITUDE_TECH"]] = None
     negative_marking: bool = False
     max_violations: int = Field(default=3, ge=1, le=20)
     max_uses: int = Field(default=20, ge=1, le=500)
@@ -217,6 +220,7 @@ class BatchLinkOut(BaseModel):
     custom_company_name: str = ""
     evaluation_weights: dict[str, int] = Field(default_factory=dict)
     assessment_mode: str = "LIVE_INTERVIEW"
+    oa_pattern: str = "CAMPUS_STANDARD"
     negative_marking: bool = False
     max_violations: int = 3
     max_uses: int
@@ -346,6 +350,7 @@ class CandidateValidateOut(BaseModel):
     duration_minutes: int
     academic_year: str = "4th Year"
     assessment_mode: str = "LIVE_INTERVIEW"
+    oa_pattern: str = "CAMPUS_STANDARD"
     negative_marking: bool = False
     oa_completed: bool = False
     max_violations: int = 3

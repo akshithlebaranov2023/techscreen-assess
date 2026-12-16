@@ -751,7 +751,11 @@ async def test_oa_exam_and_full_loop_flow(client: AsyncClient):
     oa_start = await client.post(f"/api/candidate/{oa_token}/oa/start")
     assert oa_start.status_code == 200
     start_data = oa_start.json()
-    assert len(start_data["mcqs"]) >= 4
+    assert len(start_data["mcqs"]) == 10
+    cats = [q["category"] for q in start_data["mcqs"]]
+    assert cats.count("QUANT") >= 3
+    assert cats.count("REASONING") >= 3
+    assert cats.count("TECHNICAL") >= 2
     assert len(start_data["coding_problems"]) >= 1
 
     first_prob = start_data["coding_problems"][0]
@@ -788,10 +792,15 @@ async def test_oa_exam_and_full_loop_flow(client: AsyncClient):
     assert sub_data["status"] == "COMPLETED"
     assert sub_data["next_route"] == f"/assess/{oa_token}/complete"
 
-    # Report exists in Admin
+    # Report exists in Admin with sectional accuracy breakdown
     rep_res = await client.get(f"/api/admin/assessments/{oa_assessment['id']}/report", headers=headers)
     assert rep_res.status_code == 200
-    assert rep_res.json()["assessment"]["oa_exam_state_json"]["oa_submitted"] is True
+    oa_state = rep_res.json()["assessment"]["oa_exam_state_json"]
+    assert oa_state["oa_submitted"] is True
+    assert oa_state["oa_pattern"] == "CAMPUS_STANDARD"
+    assert oa_state["section_breakdown"]["QUANT"]["total"] >= 3
+    assert oa_state["section_breakdown"]["REASONING"]["total"] >= 3
+    assert oa_state["section_breakdown"]["TECHNICAL"]["total"] >= 2
     assert rep_res.json()["final_report"] is not None
 
     # 2. FULL_LOOP unlocks Live Interview after OA submission
@@ -805,6 +814,7 @@ async def test_oa_exam_and_full_loop_flow(client: AsyncClient):
             "duration_minutes": 60,
             "academic_year": "3rd Year",
             "assessment_mode": "FULL_LOOP",
+            "oa_pattern": "CAMPUS_STANDARD",
             "negative_marking": False,
         },
     )
@@ -813,6 +823,8 @@ async def test_oa_exam_and_full_loop_flow(client: AsyncClient):
 
     loop_oa_start = await client.post(f"/api/candidate/{loop_token}/oa/start")
     assert loop_oa_start.status_code == 200
+    loop_cats = [q["category"] for q in loop_oa_start.json()["mcqs"]]
+    assert "QUANT" in loop_cats and "REASONING" in loop_cats and "TECHNICAL" in loop_cats
     loop_sub = await client.post(
         f"/api/candidate/{loop_token}/oa/submit",
         json={"mcq_answers": {}, "marked_for_review": [], "coding_solutions": []},
@@ -829,3 +841,35 @@ async def test_oa_exam_and_full_loop_flow(client: AsyncClient):
     live_start = await client.post(f"/api/candidate/{loop_token}/start")
     assert live_start.status_code == 200
     assert live_start.json()["current_turn"]["turn_number"] == 1
+
+
+@pytest.mark.asyncio
+async def test_oa_distribution_guard_enforces_quant_and_reasoning():
+    from app.services import gemini_service
+
+    # Simulate an LLM accidentally returning 100% technical questions in CAMPUS_STANDARD mode
+    tech_only_payload = {
+        "mcqs": [
+            {
+                "id": f"q{i}",
+                "category": "TECHNICAL",
+                "topic": "OS",
+                "question": f"Tech Q{i}",
+                "options": ["A", "B", "C", "D"],
+                "correct_index": 0,
+                "explanation": "exp",
+            }
+            for i in range(1, 7)
+        ],
+        "coding_problems": [],
+    }
+    fallback = gemini_service._default_oa_exam("TCS Prime", "4th Year", ["DSA"], "CAMPUS_STANDARD")
+    enforced = gemini_service._enforce_oa_distribution(tech_only_payload, "CAMPUS_STANDARD", fallback)
+    cats = [q["category"] for q in enforced["mcqs"]]
+    assert cats.count("QUANT") >= 3
+    assert cats.count("REASONING") >= 3
+    assert cats.count("TECHNICAL") >= 2
+
+    # PRODUCT_TECH keeps 100% TECHNICAL
+    prod = gemini_service._enforce_oa_distribution(tech_only_payload, "PRODUCT_TECH", fallback)
+    assert all(q["category"] == "TECHNICAL" for q in prod["mcqs"])

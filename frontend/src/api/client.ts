@@ -96,15 +96,21 @@ export interface BatchLink {
     behavioral: number;
   };
   assessment_mode?: "OA_EXAM" | "LIVE_INTERVIEW" | "FULL_LOOP";
+  oa_pattern?: "CAMPUS_STANDARD" | "PRODUCT_TECH";
   negative_marking?: boolean;
   oa_exam_state_json?: {
     oa_submitted?: boolean;
+    oa_pattern?: "CAMPUS_STANDARD" | "PRODUCT_TECH";
     mcq_score?: number;
     mcq_max_score?: number;
     mcq_accuracy?: number;
     coding_score?: number;
     overall_oa_score?: number;
     oa_cutoff_passed?: boolean;
+    section_breakdown?: Record<
+      "QUANT" | "REASONING" | "TECHNICAL",
+      { correct: number; total: number; accuracy: number | null }
+    >;
     mcq_breakdown?: Array<{
       id: string;
       topic: string;
@@ -176,15 +182,21 @@ export interface AssessmentSummary {
     behavioral: number;
   };
   assessment_mode?: "OA_EXAM" | "LIVE_INTERVIEW" | "FULL_LOOP";
+  oa_pattern?: "CAMPUS_STANDARD" | "PRODUCT_TECH";
   negative_marking?: boolean;
   oa_exam_state_json?: {
     oa_submitted?: boolean;
+    oa_pattern?: "CAMPUS_STANDARD" | "PRODUCT_TECH";
     mcq_score?: number;
     mcq_max_score?: number;
     mcq_accuracy?: number;
     coding_score?: number;
     overall_oa_score?: number;
     oa_cutoff_passed?: boolean;
+    section_breakdown?: Record<
+      "QUANT" | "REASONING" | "TECHNICAL",
+      { correct: number; total: number; accuracy: number | null }
+    >;
     mcq_breakdown?: Array<{
       id: string;
       topic: string;

@@ -81,7 +81,7 @@ export const CreateAssessment: React.FC = () => {
   // Shared configuration & Campus Calibration
   const [academicYear, setAcademicYear] = useState<"2nd Year" | "3rd Year" | "4th Year">("4th Year");
   const [assessmentMode, setAssessmentMode] = useState<"OA_EXAM" | "LIVE_INTERVIEW" | "FULL_LOOP">("LIVE_INTERVIEW");
-  const [oaSectionMix, setOaSectionMix] = useState<"PURE_TECH" | "APTITUDE_TECH">("PURE_TECH");
+  const [oaPattern, setOaPattern] = useState<"CAMPUS_STANDARD" | "PRODUCT_TECH">("CAMPUS_STANDARD");
   const [negativeMarking, setNegativeMarking] = useState(false);
   const [interviewerName, setInterviewerName] = useState("Karthik Rao, Principal Engineer");
   const [durationMinutes, setDurationMinutes] = useState(45);
@@ -371,7 +371,7 @@ export const CreateAssessment: React.FC = () => {
           custom_company_name: customCompanyName.trim(),
           evaluation_weights: weights,
           assessment_mode: assessmentMode,
-          oa_section_mix: oaSectionMix,
+          oa_pattern: oaPattern,
           negative_marking: negativeMarking,
           max_violations: maxViolations,
           max_uses: maxUses,
@@ -390,7 +390,7 @@ export const CreateAssessment: React.FC = () => {
           custom_company_name: customCompanyName.trim(),
           evaluation_weights: weights,
           assessment_mode: assessmentMode,
-          oa_section_mix: oaSectionMix,
+          oa_pattern: oaPattern,
           negative_marking: negativeMarking,
           max_violations: maxViolations,
           resume_raw_text: resumeRawText,
@@ -608,32 +608,32 @@ export const CreateAssessment: React.FC = () => {
                   })}
                 </div>
 
-                {assessmentMode === "OA_EXAM" && (
+                {assessmentMode !== "LIVE_INTERVIEW" && (
                   <div className="pt-2 space-y-1.5">
                     <label className="text-xs font-semibold text-slate-700 block">
-                      OA Section 1 Mix
+                      OA Section A Pattern
                     </label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {(
                         [
                           {
-                            value: "PURE_TECH",
-                            title: "Pure Technical MCQs",
-                            desc: "Product Company Style (Output Prediction, Complexity, OS/DBMS/SQL)",
+                            value: "CAMPUS_STANDARD",
+                            title: "Campus Drive Standard (Default)",
+                            desc: "Quant (35%) + Logical Reasoning (35%) + Technical/Output MCQs (30%)",
                           },
                           {
-                            value: "APTITUDE_TECH",
-                            title: "Aptitude + Technical MCQs",
-                            desc: "TCS NQT / Campus Drive Style (Quant/Logic + CS + Code Output)",
+                            value: "PRODUCT_TECH",
+                            title: "Product Company Style",
+                            desc: "Pure Technical & Code Output MCQs (100%)",
                           },
                         ] as const
-                      ).map((mix) => {
-                        const active = oaSectionMix === mix.value;
+                      ).map((pat) => {
+                        const active = oaPattern === pat.value;
                         return (
                           <button
-                            key={mix.value}
+                            key={pat.value}
                             type="button"
-                            onClick={() => setOaSectionMix(mix.value)}
+                            onClick={() => setOaPattern(pat.value)}
                             className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
                               active
                                 ? "bg-blue-50 border-blue-500 ring-1 ring-blue-500"
@@ -645,9 +645,9 @@ export const CreateAssessment: React.FC = () => {
                                 active ? "text-blue-800" : "text-slate-900"
                               }`}
                             >
-                              {mix.title}
+                              {pat.title}
                             </div>
-                            <div className="text-[11px] text-slate-500 mt-0.5">{mix.desc}</div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">{pat.desc}</div>
                           </button>
                         );
                       })}

@@ -1006,6 +1006,66 @@ def _default_coding_problem(
 # ==============================================================================
 
 
+def _normalize_mcq_category(raw_cat: str) -> str:
+    """Normalize MCQ category strictly to QUANT, REASONING, or TECHNICAL."""
+    cat = (raw_cat or "").strip().upper()
+    if any(k in cat for k in ("QUANT", "APTITUDE", "MATH", "NUMERICAL", "PROBABILITY")):
+        return "QUANT"
+    if any(k in cat for k in ("REASON", "LOGIC", "PUZZLE", "SERIES", "SYLLOGISM", "BLOOD", "SEATING")):
+        return "REASONING"
+    return "TECHNICAL"
+
+
+def _enforce_oa_distribution(
+    exam_data: dict[str, Any],
+    oa_pattern: str,
+    fallback_exam: dict[str, Any],
+) -> dict[str, Any]:
+    """Guarantee Campus Standard OA includes QUANT + REASONING + TECHNICAL MCQs."""
+    raw_mcqs = [dict(q) for q in (exam_data.get("mcqs") or []) if isinstance(q, dict)]
+    for q in raw_mcqs:
+        q["category"] = (
+            "TECHNICAL"
+            if oa_pattern == "PRODUCT_TECH"
+            else _normalize_mcq_category(str(q.get("category", "")))
+        )
+
+    if oa_pattern == "PRODUCT_TECH":
+        for idx, q in enumerate(raw_mcqs, start=1):
+            q["id"] = f"q{idx}"
+        exam_data["mcqs"] = raw_mcqs
+        exam_data["oa_pattern"] = "PRODUCT_TECH"
+        return exam_data
+
+    quant = [q for q in raw_mcqs if q["category"] == "QUANT"]
+    reasoning = [q for q in raw_mcqs if q["category"] == "REASONING"]
+    tech = [q for q in raw_mcqs if q["category"] == "TECHNICAL"]
+
+    fb_mcqs = list(fallback_exam.get("mcqs") or [])
+    fb_quant = [dict(q) for q in fb_mcqs if q.get("category") == "QUANT"]
+    fb_reason = [dict(q) for q in fb_mcqs if q.get("category") == "REASONING"]
+    fb_tech = [dict(q) for q in fb_mcqs if q.get("category") == "TECHNICAL"]
+
+    # If Gemini skipped Quant or Reasoning (e.g. returned 100% technical), enforce balanced mix
+    if len(quant) < 3:
+        needed = 4 - len(quant)
+        quant.extend(fb_quant[:needed])
+    if len(reasoning) < 3:
+        needed = 3 - len(reasoning)
+        reasoning.extend(fb_reason[:needed])
+    if len(tech) < 2:
+        needed = 3 - len(tech)
+        tech.extend(fb_tech[:needed])
+
+    final_mcqs = quant[:4] + reasoning[:4] + tech[:4]
+    for idx, q in enumerate(final_mcqs, start=1):
+        q["id"] = f"q{idx}"
+
+    exam_data["mcqs"] = final_mcqs
+    exam_data["oa_pattern"] = "CAMPUS_STANDARD"
+    return exam_data
+
+
 async def generate_oa_exam(
     company_name: str,
     company_style_prompt: str,
@@ -1013,39 +1073,52 @@ async def generate_oa_exam(
     topics: list[dict[str, Any]],
     academic_year: str = "4th Year",
     custom_topics_text: str = "",
-    oa_section_mix: str = "PURE_TECH",
+    oa_pattern: str = "CAMPUS_STANDARD",
+    oa_section_mix: str = "",
 ) -> tuple[dict[str, Any], dict[str, int]]:
-    """Generate all OA Exam MCQs + 2 Coding/Debugging problems in ONE call (max_output_tokens=1200)."""
+    """Generate all OA Exam MCQs + 2 Coding/Debugging problems in ONE call."""
     priority_topics = _extract_priority_topics(topics, custom_topics_text)
     cal = get_year_calibration(academic_year)
+    effective_pattern = (
+        "PRODUCT_TECH"
+        if (oa_pattern == "PRODUCT_TECH" or (not oa_pattern and oa_section_mix == "PURE_TECH"))
+        else "CAMPUS_STANDARD"
+    )
 
-    if oa_section_mix == "APTITUDE_TECH":
+    if effective_pattern == "PRODUCT_TECH":
         mcq_instruction = (
-            "- 6 Section A MCQs (TCS NQT / Campus Drive mix: 2 Quantitative/Logical Aptitude + "
-            "2 CS Fundamentals + 2 Code Output Prediction), each with 4 concise options, correct_index (0-3), short explanation.\n"
+            "- 8 Section A MCQs (100% TECHNICAL — Code Output Prediction, Pseudo-code, Complexity, "
+            "OS/DBMS/DSA/OOP mapped >=80% to priority topics), ALL with category=\"TECHNICAL\".\n"
         )
+        cat_enum = "TECHNICAL"
     else:
         mcq_instruction = (
-            "- 6 Section A MCQs (Product Company pure technical mix: Code Output Prediction, Complexity, "
-            "CS Fundamentals/SQL/OS, and Debugging—zero generic quantitative puzzles), each with 4 concise options, correct_index (0-3), short explanation.\n"
+            "- 10 Section A MCQs with STRICT sectional split:\n"
+            "  * 4 category=\"QUANT\" (35-40%): Percentages, Profit & Loss, Ratio & Proportion, Time & Work, "
+            "Time/Speed/Distance, CI/SI, Probability/P&C, or Number System/HCF-LCM.\n"
+            "  * 3 category=\"REASONING\" (30-35%): Number/Letter Series, Coding-Decoding, Blood Relations, "
+            "Direction Sense, Seating Arrangement, or Syllogisms.\n"
+            "  * 3 category=\"TECHNICAL\" (30%): Code output prediction, pseudo-code, and CS core (OS/DBMS/DSA/OOP) mapped to priority topics.\n"
         )
+        cat_enum = "QUANT|REASONING|TECHNICAL"
 
     prompt = (
         f"Generate ONE complete Online Assessment (OA) for {company_name} ({academic_year}, {cal['coding_level']}). "
         f"Style: {company_style_prompt[:140]}. Notes: {custom_notes[:140]}. "
-        f"Topics (>=80% adherence): {json.dumps(priority_topics[:6])}.\n"
+        f"Priority Technical Topics (>=80% for TECHNICAL items): {json.dumps(priority_topics[:6])}.\n"
         "Include:\n"
         + mcq_instruction
         + "- 2 Section B problems (1 CODING + 1 DEBUGGING 'Fix the Bug' with broken starter_code), each reading stdin and printing stdout, with 2 visible + 2 hidden test_cases.\n"
-        'Return strict JSON: {"mcqs":[{"id":"q1","category":"Output Prediction|CS Core|Aptitude","topic":"str","question":"str","options":["A","B","C","D"],"correct_index":0,"explanation":"str"}],'
+        f'Return strict JSON: {{"mcqs":[{{"id":"q1","category":"{cat_enum}","topic":"str","question":"str","options":["A","B","C","D"],"correct_index":0,"explanation":"str"}}],'
         '"coding_problems":[{"id":"p1","problem_type":"CODING|DEBUGGING","problem_title":"str","problem_statement":"str","constraints":["str"],'
         '"examples":[{"input":"str","output":"str"}],"starter_code":{"python":"str","cpp":"str","java":"str"},'
         '"test_cases":[{"input":"str","expected_output":"str","is_hidden":false}]}]}'
     )
 
+    fallback = _default_oa_exam(company_name, academic_year, priority_topics, effective_pattern)
     data, usage = await _generate_json_with_usage(
         prompt,
-        max_output_tokens=1200,
+        max_output_tokens=1800,
         tier="standard",
         temperature=0.25,
     )
@@ -1056,16 +1129,16 @@ async def generate_oa_exam(
         and isinstance(data.get("coding_problems"), list)
         and len(data["coding_problems"]) >= 1
     ):
-        return data, usage
+        return _enforce_oa_distribution(data, effective_pattern, fallback), usage
 
-    return _default_oa_exam(company_name, academic_year, priority_topics, oa_section_mix), usage
+    return fallback, usage
 
 
 def _default_oa_exam(
     company_name: str,
     academic_year: str,
     priority_topics: list[str],
-    oa_section_mix: str = "PURE_TECH",
+    oa_pattern: str = "CAMPUS_STANDARD",
 ) -> dict[str, Any]:
     """Deterministic campus-calibrated OA exam fallback (6 MCQs + 1 Coding + 1 Debugging)."""
     focus = priority_topics[0] if priority_topics else "Data Structures & Algorithms"
@@ -1135,19 +1208,19 @@ def _default_oa_exam(
         ],
     }
 
-    mcqs = [
+    tech_mcqs = [
         {
-            "id": "q1",
-            "category": "Output Prediction",
+            "id": "t1",
+            "category": "TECHNICAL",
             "topic": focus,
             "question": "In Python, what is the output of: x = [1, 2, 3]; y = x; y.append(4); print(len(x), x is y)?",
             "options": ["3 False", "4 True", "4 False", "3 True"],
             "correct_index": 1,
-            "explanation": "y references the exact same list object as x, so mutating y mutates x.",
+            "explanation": "y references the same list object as x, so appending via y mutates x.",
         },
         {
-            "id": "q2",
-            "category": "CS Core",
+            "id": "t2",
+            "category": "TECHNICAL",
             "topic": "DBMS & Indexing",
             "question": "Which data structure do relational databases like PostgreSQL primarily use for default B-Tree indexes to support range queries efficiently?",
             "options": ["Hash Table", "B+ Tree", "Adjacency List", "Trie"],
@@ -1155,8 +1228,8 @@ def _default_oa_exam(
             "explanation": "B+ Trees keep sorted keys in linked leaf nodes for fast O(log N) lookups and range scans.",
         },
         {
-            "id": "q3",
-            "category": "CS Core",
+            "id": "t3",
+            "category": "TECHNICAL",
             "topic": "Operating Systems",
             "question": "Which of the following is NOT one of the four Coffman conditions required for a deadlock to occur?",
             "options": ["Mutual Exclusion", "Hold and Wait", "Preemption", "Circular Wait"],
@@ -1164,8 +1237,8 @@ def _default_oa_exam(
             "explanation": "Deadlock requires NO Preemption (resources cannot be forcibly taken away).",
         },
         {
-            "id": "q4",
-            "category": "Output Prediction",
+            "id": "t4",
+            "category": "TECHNICAL",
             "topic": "Data Structures",
             "question": "What is the worst-case time complexity of searching for a key in a balanced Binary Search Tree (AVL/Red-Black) with N nodes?",
             "options": ["O(1)", "O(log N)", "O(N)", "O(N log N)"],
@@ -1173,35 +1246,102 @@ def _default_oa_exam(
             "explanation": "Self-balancing BSTs maintain O(log N) height in the worst case.",
         },
         {
-            "id": "q5",
-            "category": "CS Core",
+            "id": "t5",
+            "category": "TECHNICAL",
             "topic": "Computer Networks",
-            "question": "Which step completes the TCP 3-way handshake before application data is reliably exchanged?",
+            "question": "Which step completes the TCP 3-way handshake before application data is exchanged?",
             "options": ["SYN from client", "SYN-ACK from server", "ACK from client", "FIN-ACK from server"],
             "correct_index": 2,
             "explanation": "TCP 3-way handshake proceeds as SYN -> SYN-ACK -> ACK.",
         },
         {
-            "id": "q6",
-            "category": "Aptitude" if oa_section_mix == "APTITUDE_TECH" else "Output Prediction",
-            "topic": "Quantitative Reasoning" if oa_section_mix == "APTITUDE_TECH" else "OOP & Runtime Dispatch",
-            "question": (
-                "A microservice handles 120 requests/sec. After an optimization reduces latency by 25%, how many requests/sec can each worker process assuming full CPU saturation?"
-                if oa_section_mix == "APTITUDE_TECH"
-                else "In Java/C++, what is the output if a Base reference holding a Derived instance invokes an overridden virtual method without 'super'?"
-            ),
-            "options": (
-                ["145 req/s", "150 req/s", "160 req/s", "180 req/s"]
-                if oa_section_mix == "APTITUDE_TECH"
-                else ["Compile-time Base method runs", "Runtime Derived override runs", "NullPointerException at runtime", "Base static block runs"]
-            ),
-            "correct_index": 2 if oa_section_mix == "APTITUDE_TECH" else 1,
-            "explanation": (
-                "Reducing per-request time to 0.75x increases throughput to 120 / 0.75 = 160 req/s."
-                if oa_section_mix == "APTITUDE_TECH"
-                else "Dynamic dispatch resolves overridden instance methods using the runtime object type."
-            ),
+            "id": "t6",
+            "category": "TECHNICAL",
+            "topic": "OOP & Runtime Dispatch",
+            "question": "In Java/C++, what happens when a Base reference pointing to a Derived object invokes an overridden virtual method?",
+            "options": ["Compile-time Base method runs", "Runtime Derived override runs", "NullPointerException", "Static block runs"],
+            "correct_index": 1,
+            "explanation": "Dynamic dispatch resolves overridden instance methods using the runtime object type.",
         },
     ]
 
-    return {"mcqs": mcqs, "coding_problems": [coding_prob, debug_prob]}
+    if oa_pattern == "PRODUCT_TECH":
+        mcqs = tech_mcqs
+        for idx, q in enumerate(mcqs, start=1):
+            q["id"] = f"q{idx}"
+        return {"mcqs": mcqs, "coding_problems": [coding_prob, debug_prob], "oa_pattern": "PRODUCT_TECH"}
+
+    quant_mcqs = [
+        {
+            "id": "q1",
+            "category": "QUANT",
+            "topic": "Profit & Loss",
+            "question": "A laptop is marked 25% above its cost price of Rs. 40,000 and sold after a 12% discount. What is the net profit percentage?",
+            "options": ["8%", "10%", "12%", "13%"],
+            "correct_index": 1,
+            "explanation": "Marked price = 50,000; selling price = 50,000 x 0.88 = 44,000 -> 10% profit.",
+        },
+        {
+            "id": "q2",
+            "category": "QUANT",
+            "topic": "Time & Work",
+            "question": "Developer A can finish a sprint module in 12 days and Developer B in 18 days. Working together, in how many days will they finish 50% of the work?",
+            "options": ["3.2 days", "3.6 days", "4.5 days", "7.2 days"],
+            "correct_index": 1,
+            "explanation": "Combined rate = 1/12 + 1/18 = 5/36 per day -> half work takes (1/2)/(5/36) = 3.6 days.",
+        },
+        {
+            "id": "q3",
+            "category": "QUANT",
+            "topic": "Time, Speed & Distance",
+            "question": "A 180-meter train crosses a signal pole in 9 seconds. How many seconds will it take to cross a 220-meter platform at the same speed?",
+            "options": ["18 sec", "20 sec", "22 sec", "24 sec"],
+            "correct_index": 1,
+            "explanation": "Speed = 180/9 = 20 m/s. Total distance = 180 + 220 = 400 m -> 400/20 = 20 sec.",
+        },
+        {
+            "id": "q4",
+            "category": "QUANT",
+            "topic": "Probability & P&C",
+            "question": "Two fair 6-sided dice are rolled simultaneously. What is the probability that the sum is a prime number?",
+            "options": ["5/12", "7/18", "1/2", "13/36"],
+            "correct_index": 0,
+            "explanation": "Prime sums (2,3,5,7,11) occur in 1 + 2 + 4 + 6 + 2 = 15 out of 36 outcomes -> 15/36 = 5/12.",
+        },
+    ]
+
+    reasoning_mcqs = [
+        {
+            "id": "q5",
+            "category": "REASONING",
+            "topic": "Number Series",
+            "question": "Find the missing number in the series: 7, 15, 31, 63, ?, 255",
+            "options": ["125", "127", "129", "131"],
+            "correct_index": 1,
+            "explanation": "Each term follows (prev x 2) + 1: 63 x 2 + 1 = 127.",
+        },
+        {
+            "id": "q6",
+            "category": "REASONING",
+            "topic": "Blood Relations",
+            "question": "Pointing to a photograph, Ravi says, 'He is the only son of my grandfather's only daughter.' How is the person in the photograph related to Ravi (assuming Ravi is male)?",
+            "options": ["Uncle", "Cousin", "Self (Ravi) or Brother", "Father"],
+            "correct_index": 2,
+            "explanation": "Grandfather's only daughter is Ravi's mother (or aunt); her only son can be Ravi himself (or brother/cousin depending on sibling).",
+        },
+        {
+            "id": "q7",
+            "category": "REASONING",
+            "topic": "Coding-Decoding & Syllogism",
+            "question": "If 'STACK' is coded as 'TUBDL' in a cipher, how is 'QUEUE' coded using the exact same rule?",
+            "options": ["RVFVF", "RVFVG", "SUFVF", "QVFVF"],
+            "correct_index": 0,
+            "explanation": "Each letter shifts +1 alphabetically: Q->R, U->V, E->F, U->V, E->F.",
+        },
+    ]
+
+    mcqs = quant_mcqs + reasoning_mcqs + tech_mcqs[:3]
+    for idx, q in enumerate(mcqs, start=1):
+        q["id"] = f"q{idx}"
+
+    return {"mcqs": mcqs, "coding_problems": [coding_prob, debug_prob], "oa_pattern": "CAMPUS_STANDARD"}

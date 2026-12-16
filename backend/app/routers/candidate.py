@@ -279,10 +279,9 @@ async def join_batch_assessment(
         custom_company_name=batch.custom_company_name,
         evaluation_weights=batch.evaluation_weights or {},
         assessment_mode=batch.assessment_mode,
+        oa_pattern=batch.oa_pattern,
         negative_marking=batch.negative_marking,
-        oa_exam_state_json={
-            "oa_section_mix": (batch.oa_exam_state_json or {}).get("oa_section_mix", "PURE_TECH")
-        },
+        oa_exam_state_json={"oa_pattern": batch.oa_pattern},
         max_violations=batch.max_violations,
         status="PENDING",
     )
@@ -811,8 +810,8 @@ async def _get_or_create_oa_exam(
     if state.get("mcqs") and state.get("coding_problems"):
         return state
 
-    section_mix = str(state.get("oa_section_mix") or "PURE_TECH")
-    use_preset_cache = not (assessment.custom_topics_text or "").strip() and section_mix == "PURE_TECH"
+    pattern = str(assessment.oa_pattern or state.get("oa_pattern") or "CAMPUS_STANDARD")
+    use_preset_cache = not (assessment.custom_topics_text or "").strip()
     if use_preset_cache:
         stmt = select(CachedOAExam).where(
             CachedOAExam.curriculum_id == assessment.curriculum_id,
@@ -820,7 +819,11 @@ async def _get_or_create_oa_exam(
             CachedOAExam.academic_year == assessment.academic_year,
         )
         cached = (await db.execute(stmt)).scalar_one_or_none()
-        if cached is not None and cached.exam_json:
+        if (
+            cached is not None
+            and cached.exam_json
+            and cached.exam_json.get("oa_pattern") == pattern
+        ):
             return dict(cached.exam_json)
 
     exam, usage = await generate_oa_exam(
@@ -830,7 +833,7 @@ async def _get_or_create_oa_exam(
         topics=assessment.curriculum.parsed_topics_json or [],
         academic_year=assessment.academic_year,
         custom_topics_text=assessment.custom_topics_text,
-        oa_section_mix=section_mix,
+        oa_pattern=pattern,
     )
     _record_usage(
         assessment,
@@ -839,14 +842,26 @@ async def _get_or_create_oa_exam(
     )
 
     if use_preset_cache:
-        db.add(
-            CachedOAExam(
-                curriculum_id=assessment.curriculum_id,
-                company_profile_id=assessment.company_profile_id,
-                academic_year=assessment.academic_year,
-                exam_json=exam,
+        existing_cached = (
+            await db.execute(
+                select(CachedOAExam).where(
+                    CachedOAExam.curriculum_id == assessment.curriculum_id,
+                    CachedOAExam.company_profile_id == assessment.company_profile_id,
+                    CachedOAExam.academic_year == assessment.academic_year,
+                )
             )
-        )
+        ).scalar_one_or_none()
+        if existing_cached is not None:
+            existing_cached.exam_json = exam
+        else:
+            db.add(
+                CachedOAExam(
+                    curriculum_id=assessment.curriculum_id,
+                    company_profile_id=assessment.company_profile_id,
+                    academic_year=assessment.academic_year,
+                    exam_json=exam,
+                )
+            )
     return exam
 
 
@@ -968,11 +983,25 @@ async def submit_oa_exam(
     correct_count = 0
     weak_topic_counts: dict[str, int] = {}
     strong_topic_counts: dict[str, int] = {}
+    section_stats: dict[str, dict[str, int]] = {
+        "QUANT": {"correct": 0, "total": 0},
+        "REASONING": {"correct": 0, "total": 0},
+        "TECHNICAL": {"correct": 0, "total": 0},
+    }
     mcq_breakdown = []
 
     for q in mcqs:
         qid = str(q.get("id", ""))
         topic = str(q.get("topic", "CS Core"))
+        raw_cat = str(q.get("category", "TECHNICAL")).upper()
+        if "QUANT" in raw_cat or "APTITUDE" in raw_cat:
+            sec_cat = "QUANT"
+        elif "REASON" in raw_cat or "LOGIC" in raw_cat:
+            sec_cat = "REASONING"
+        else:
+            sec_cat = "TECHNICAL"
+
+        section_stats[sec_cat]["total"] += 1
         correct_idx = int(q.get("correct_index", 0))
         chosen = payload.mcq_answers.get(qid)
         is_correct = chosen is not None and int(chosen) == correct_idx
@@ -982,6 +1011,7 @@ async def submit_oa_exam(
         elif is_correct:
             raw_mcq_score += 1.0
             correct_count += 1
+            section_stats[sec_cat]["correct"] += 1
             strong_topic_counts[topic] = strong_topic_counts.get(topic, 0) + 1
         else:
             if assessment.negative_marking:
@@ -992,7 +1022,7 @@ async def submit_oa_exam(
             {
                 "id": qid,
                 "topic": topic,
-                "category": q.get("category", "CS Core"),
+                "category": sec_cat,
                 "question": q.get("question", ""),
                 "chosen_index": chosen,
                 "correct_index": correct_idx,
@@ -1051,6 +1081,15 @@ async def submit_oa_exam(
     state["coding_score"] = coding_score
     state["overall_oa_score"] = overall_oa_score
     state["oa_cutoff_passed"] = oa_cutoff_passed
+    state["oa_pattern"] = assessment.oa_pattern
+    state["section_breakdown"] = {
+        k: {
+            "correct": v["correct"],
+            "total": v["total"],
+            "accuracy": round((v["correct"] / v["total"]) * 100.0, 1) if v["total"] > 0 else None,
+        }
+        for k, v in section_stats.items()
+    }
     state["oa_submitted"] = True
     assessment.oa_exam_state_json = state
 

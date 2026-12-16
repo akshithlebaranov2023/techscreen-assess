@@ -215,6 +215,18 @@ async def _ensure_assessment_columns(conn) -> None:
                 "ADD COLUMN IF NOT EXISTS oa_exam_state_json JSONB NOT NULL DEFAULT '{}'::jsonb"
             )
         )
+        await conn.execute(
+            text(
+                "ALTER TABLE assessments "
+                "ADD COLUMN IF NOT EXISTS oa_pattern VARCHAR(32) NOT NULL DEFAULT 'CAMPUS_STANDARD'"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE batch_links "
+                "ADD COLUMN IF NOT EXISTS oa_pattern VARCHAR(32) NOT NULL DEFAULT 'CAMPUS_STANDARD'"
+            )
+        )
     else:
         res = await conn.execute(text("PRAGMA table_info(assessments)"))
         cols = {row[1] for row in res.fetchall()}
@@ -306,6 +318,14 @@ async def _ensure_assessment_columns(conn) -> None:
         if "oa_exam_state_json" not in cols_b:
             await conn.execute(
                 text("ALTER TABLE batch_links ADD COLUMN oa_exam_state_json TEXT NOT NULL DEFAULT '{}'")
+            )
+        if "oa_pattern" not in cols:
+            await conn.execute(
+                text("ALTER TABLE assessments ADD COLUMN oa_pattern VARCHAR(32) NOT NULL DEFAULT 'CAMPUS_STANDARD'")
+            )
+        if "oa_pattern" not in cols_b:
+            await conn.execute(
+                text("ALTER TABLE batch_links ADD COLUMN oa_pattern VARCHAR(32) NOT NULL DEFAULT 'CAMPUS_STANDARD'")
             )
         res_c = await conn.execute(text("PRAGMA table_info(company_profiles)"))
         cols_c = {row[1] for row in res_c.fetchall()}

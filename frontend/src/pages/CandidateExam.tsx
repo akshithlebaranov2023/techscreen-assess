@@ -670,7 +670,23 @@ export const CandidateExam: React.FC = () => {
                 <Badge tone="blue">
                   Question {currentMcqIdx + 1} of {mcqs.length}
                 </Badge>
-                <Badge tone="neutral">{currentMcq.category}</Badge>
+                <Badge
+                  tone={
+                    currentMcq.category === "QUANT"
+                      ? "amber"
+                      : currentMcq.category === "REASONING"
+                      ? "blue"
+                      : "emerald"
+                  }
+                >
+                  {currentMcq.category === "QUANT"
+                    ? "Quant Aptitude"
+                    : currentMcq.category === "REASONING"
+                    ? "Logical Reasoning"
+                    : currentMcq.category === "TECHNICAL"
+                    ? "Technical & Output"
+                    : currentMcq.category}
+                </Badge>
                 <Badge tone="neutral">{currentMcq.topic}</Badge>
               </div>
               <span className="text-[11px] text-slate-400">
@@ -785,10 +801,25 @@ export const CandidateExam: React.FC = () => {
 
           {/* Right Cols: Question Palette */}
           <StudioCard className="lg:col-span-4 xl:col-span-3 flex flex-col min-h-0 overflow-hidden">
-            <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0B101B]/60 shrink-0">
+            <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0B101B]/60 shrink-0 space-y-2">
               <h3 className="text-xs font-bold text-white uppercase tracking-wider">
                 Question Palette
               </h3>
+              <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold tabular-nums">
+                {mcqs.some((q) => q.category === "QUANT") && (
+                  <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/25">
+                    Quant: {mcqs.filter((q) => q.category === "QUANT").length}
+                  </span>
+                )}
+                {mcqs.some((q) => q.category === "REASONING") && (
+                  <span className="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-400/25">
+                    Reasoning: {mcqs.filter((q) => q.category === "REASONING").length}
+                  </span>
+                )}
+                <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
+                  Technical: {mcqs.filter((q) => q.category === "TECHNICAL").length}
+                </span>
+              </div>
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
               <div className="grid grid-cols-5 gap-2">
