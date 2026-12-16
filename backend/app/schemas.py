@@ -1,0 +1,405 @@
+"""Pydantic v2 request and response schemas."""
+
+from datetime import datetime
+from typing import Any, Literal, Optional
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+
+# ==============================================================================
+# AUTH
+# ==============================================================================
+
+
+class AdminLoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1)
+
+
+class AdminTokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    admin_email: str
+
+
+# ==============================================================================
+# COMPANY PROFILES & CURRICULA
+# ==============================================================================
+
+
+class CompanyProfileOut(BaseModel):
+    id: int
+    name: str
+    style_prompt: str
+    dsa_weight: int
+    cs_fundamentals_weight: int
+    system_design_weight: int
+    behavioral_weight: int
+
+    model_config = {"from_attributes": True}
+
+
+class TopicSpec(BaseModel):
+    topic: str
+    subtopics: list[str] = Field(default_factory=list)
+    weight: int = 20
+    sample_focus: str = ""
+
+
+class CurriculumCreateTextRequest(BaseModel):
+    title: str = Field(min_length=2, max_length=255)
+    raw_source_text: str = Field(min_length=10)
+
+
+class CurriculumOut(BaseModel):
+    id: int
+    title: str
+    is_preset: bool
+    raw_source_text: str
+    parsed_topics_json: list[dict[str, Any]]
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# ==============================================================================
+# ASSESSMENTS (ADMIN)
+# ==============================================================================
+
+
+class EvaluationWeights(BaseModel):
+    dsa: int = Field(default=40, ge=0, le=100)
+    cs_fundamentals: int = Field(default=25, ge=0, le=100)
+    system_design: int = Field(default=20, ge=0, le=100)
+    behavioral: int = Field(default=15, ge=0, le=100)
+
+
+class CompanyProfileUpdateRequest(BaseModel):
+    dsa_weight: int = Field(ge=0, le=100)
+    cs_fundamentals_weight: int = Field(ge=0, le=100)
+    system_design_weight: int = Field(ge=0, le=100)
+    behavioral_weight: int = Field(ge=0, le=100)
+
+
+class AssessmentCreateRequest(BaseModel):
+    candidate_name: str = Field(min_length=2, max_length=255)
+    candidate_email: str = Field(default="", max_length=255)
+    interviewer_name: str = Field(
+        default="Karthik Rao, Principal Engineer",
+        min_length=2,
+        max_length=255,
+    )
+    curriculum_id: int
+    company_profile_id: int
+    duration_minutes: int = Field(default=45, ge=10, le=180)
+    academic_year: Literal["2nd Year", "3rd Year", "4th Year"] = "4th Year"
+    custom_topics_text: str = Field(default="", max_length=2000)
+    custom_company_name: str = Field(default="", max_length=120)
+    evaluation_weights: Optional[EvaluationWeights] = None
+    max_violations: int = Field(default=3, ge=1, le=20)
+    resume_raw_text: str = ""
+    resume_parsed_json: Optional[dict[str, Any]] = Field(default_factory=dict)
+
+    @field_validator("candidate_email")
+    @classmethod
+    def validate_optional_email(cls, v: str) -> str:
+        cleaned = (v or "").strip().lower()
+        if cleaned and "@" not in cleaned:
+            raise ValueError("Invalid email address format")
+        return cleaned
+
+
+class AssessmentSummaryOut(BaseModel):
+    id: int
+    invite_token: str
+    batch_link_id: Optional[int] = None
+    candidate_name: str
+    candidate_email: str
+    interviewer_name: str
+    status: str
+    duration_minutes: int
+    academic_year: str = "4th Year"
+    custom_topics_text: str = ""
+    custom_company_name: str = ""
+    evaluation_weights: dict[str, int] = Field(default_factory=dict)
+    max_violations: int = 3
+    integrity_violations_count: int = 0
+    proctoring_events: list[dict[str, Any]] = Field(default_factory=list)
+    curriculum_title: str
+    company_name: str
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    readiness_score: Optional[float] = None
+    token_usage_log: dict[str, int] = Field(
+        default_factory=lambda: {
+            "total_input_tokens": 0,
+            "total_output_tokens": 0,
+            "compiler_runs_count": 0,
+        }
+    )
+
+
+class ResumeUploadResponse(BaseModel):
+    raw_text: str
+    parsed: dict[str, Any]
+
+
+# ==============================================================================
+# BATCH / GROUP LINKS
+# ==============================================================================
+
+
+class BatchLinkCreateRequest(BaseModel):
+    title: str = Field(default="Group Technical Assessment", min_length=2, max_length=255)
+    interviewer_name: str = Field(
+        default="Karthik Rao, Principal Engineer",
+        min_length=2,
+        max_length=255,
+    )
+    curriculum_id: int
+    company_profile_id: int
+    duration_minutes: int = Field(default=45, ge=10, le=180)
+    academic_year: Literal["2nd Year", "3rd Year", "4th Year"] = "4th Year"
+    custom_topics_text: str = Field(default="", max_length=2000)
+    custom_company_name: str = Field(default="", max_length=120)
+    evaluation_weights: Optional[EvaluationWeights] = None
+    max_violations: int = Field(default=3, ge=1, le=20)
+    max_uses: int = Field(default=20, ge=1, le=500)
+
+
+class BatchLinkOut(BaseModel):
+    id: int
+    batch_code: str
+    title: str
+    interviewer_name: str
+    curriculum_id: int
+    curriculum_title: str
+    company_profile_id: int
+    company_name: str
+    duration_minutes: int
+    academic_year: str = "4th Year"
+    custom_topics_text: str = ""
+    custom_company_name: str = ""
+    evaluation_weights: dict[str, int] = Field(default_factory=dict)
+    max_violations: int = 3
+    max_uses: int
+    used_count: int
+    is_active: bool
+    created_at: datetime
+
+
+class BatchTrackOption(BaseModel):
+    id: int
+    title: str
+
+
+class BatchJoinInfoOut(BaseModel):
+    batch_code: str
+    title: str
+    interviewer_name: str
+    company_name: str
+    default_curriculum_id: int
+    default_curriculum_title: str
+    duration_minutes: int
+    academic_year: str = "4th Year"
+    custom_topics_text: str = ""
+    remaining_uses: int
+    is_available: bool
+    available_tracks: list[BatchTrackOption] = Field(default_factory=list)
+
+
+class BatchJoinRequest(BaseModel):
+    candidate_name: str = Field(min_length=2, max_length=255)
+    candidate_email: EmailStr
+    curriculum_id: Optional[int] = None
+
+
+class BatchJoinResponse(BaseModel):
+    invite_token: str
+    redirect_path: str
+
+
+# ==============================================================================
+# INTERVIEW TURNS, CODING & REPORTS
+# ==============================================================================
+
+
+class InterviewTurnOut(BaseModel):
+    id: int
+    turn_number: int
+    round_type: str
+    topic_tag: str
+    difficulty_level: int
+    ai_question: str
+    candidate_answer: str
+    ai_evaluation_json: dict[str, Any]
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class CodingTestCase(BaseModel):
+    input: str
+    expected_output: str
+    is_hidden: bool = False
+
+
+class CodingProblemSpec(BaseModel):
+    problem_title: str
+    problem_statement: str
+    constraints: list[str] = Field(default_factory=list)
+    examples: list[dict[str, str]] = Field(default_factory=list)
+    starter_code: dict[str, str] = Field(default_factory=dict)
+    test_cases: list[CodingTestCase] = Field(default_factory=list)
+
+
+class CodingSubmissionOut(BaseModel):
+    id: int
+    problem_title: str
+    problem_statement: str
+    test_cases_json: list[dict[str, Any]]
+    language: str
+    source_code: str
+    passed_count: int
+    total_count: int
+    execution_output: str
+    ai_code_review: str
+    submitted_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class FinalReportOut(BaseModel):
+    id: int
+    assessment_id: int
+    readiness_score: float
+    strong_topics_json: list[dict[str, Any]]
+    weak_topics_json: list[dict[str, Any]]
+    communication_score: float
+    coding_score: float
+    technical_score: float
+    executive_summary: str
+    recommendations_json: list[str]
+
+    model_config = {"from_attributes": True}
+
+
+class AssessmentReportDetailOut(BaseModel):
+    assessment: AssessmentSummaryOut
+    resume_parsed_json: dict[str, Any]
+    curriculum: CurriculumOut
+    company_profile: CompanyProfileOut
+    turns: list[InterviewTurnOut]
+    coding_submissions: list[CodingSubmissionOut]
+    final_report: Optional[FinalReportOut] = None
+
+
+# ==============================================================================
+# CANDIDATE PORTAL SCHEMAS
+# ==============================================================================
+
+
+class CandidateValidateOut(BaseModel):
+    invite_token: str
+    candidate_name: str
+    candidate_email: str
+    interviewer_name: str
+    company_name: str
+    curriculum_title: str
+    duration_minutes: int
+    academic_year: str = "4th Year"
+    max_violations: int = 3
+    integrity_violations_count: int = 0
+    status: str
+    started_at: Optional[datetime] = None
+
+
+class CandidateStartResponse(BaseModel):
+    status: str
+    started_at: datetime
+    duration_minutes: int
+    interviewer_name: str
+    current_turn: InterviewTurnOut
+    coding_problem: Optional[CodingProblemSpec] = None
+    turns: list[InterviewTurnOut] = Field(default_factory=list)
+
+
+class CandidateAnswerRequest(BaseModel):
+    turn_id: int
+    answer_text: str = Field(min_length=1)
+
+
+class CandidateAnswerResponse(BaseModel):
+    evaluated_turn: InterviewTurnOut
+    next_turn: Optional[InterviewTurnOut] = None
+    coding_problem: Optional[CodingProblemSpec] = None
+    should_conclude: bool = False
+    is_local_repeat: bool = False
+    repeat_message: Optional[str] = None
+
+
+class CodeRunRequest(BaseModel):
+    language: Literal["python", "cpp", "java"]
+    source_code: str = Field(min_length=1)
+    custom_input: str = ""
+
+
+class CodeRunResponse(BaseModel):
+    stdout: str
+    stderr: str
+    exit_code: int
+    execution_time_ms: int
+    runner_mode: str
+
+
+class SampleTestsRunRequest(BaseModel):
+    language: Literal["python", "cpp", "java"]
+    source_code: str = Field(min_length=1)
+    test_cases: list[CodingTestCase] = Field(default_factory=list)
+
+
+class SampleTestsRunResponse(BaseModel):
+    passed_count: int
+    total_count: int
+    test_results: list[dict[str, Any]]
+    execution_output: str
+    runner_mode: str
+
+
+class CodeSubmitRequest(BaseModel):
+    language: Literal["python", "cpp", "java"]
+    source_code: str = Field(min_length=1)
+    problem_title: str
+    problem_statement: str
+    test_cases: list[CodingTestCase] = Field(default_factory=list)
+
+
+class CodeSubmitResponse(BaseModel):
+    submission: CodingSubmissionOut
+    test_results: list[dict[str, Any]]
+    next_turn: Optional[InterviewTurnOut] = None
+
+
+class CandidateFinishResponse(BaseModel):
+    status: str
+    completed_at: datetime
+    confirmation_message: str
+
+
+class ProctorEventRequest(BaseModel):
+    event_type: Literal[
+        "MULTI_MONITOR_DETECTED",
+        "SECONDARY_LOCK_BROKEN",
+        "FOCUS_LOST",
+        "TAB_SWITCH",
+        "FULLSCREEN_EXIT",
+        "EXTERNAL_PASTE_ATTEMPT",
+        "DEVTOOLS_SHORTCUT",
+    ]
+    detail: str = Field(default="", max_length=300)
+
+
+class ProctorEventResponse(BaseModel):
+    integrity_violations_count: int
+    focus_violations_count: int
+    max_violations: int
+    should_terminate: bool

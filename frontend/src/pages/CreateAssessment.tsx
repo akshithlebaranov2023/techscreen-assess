@@ -1,0 +1,936 @@
+import React, { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  Upload,
+  Sparkles,
+  Copy,
+  Check,
+  ExternalLink,
+  Loader2,
+  FileText,
+  BookOpen,
+  User,
+  Users,
+  GraduationCap,
+} from "lucide-react";
+import {
+  apiClient,
+  AssessmentSummary,
+  BatchLink,
+  CompanyProfile,
+  Curriculum,
+} from "../api/client";
+import { AdminLayout } from "../components/AdminLayout";
+
+const ACADEMIC_YEARS: Array<{
+  value: "2nd Year" | "3rd Year" | "4th Year";
+  title: string;
+  desc: string;
+}> = [
+  {
+    value: "2nd Year",
+    title: "2nd Year",
+    desc: "Foundations & Internship Prep (L1–L3)",
+  },
+  {
+    value: "3rd Year",
+    title: "3rd Year",
+    desc: "Pre-Final / Summer Internship (L2–L4)",
+  },
+  {
+    value: "4th Year",
+    title: "4th Year",
+    desc: "Final Campus Placement (L2–L4.5)",
+  },
+];
+
+const QUICK_PRESET_CHIPS = [
+  "DSA",
+  "OS",
+  "DBMS",
+  "Computer Networks",
+  "OOP",
+  "System Design",
+];
+
+export const CreateAssessment: React.FC = () => {
+  const navigate = useNavigate();
+
+  const [linkMode, setLinkMode] = useState<"single" | "batch">("single");
+  const [companies, setCompanies] = useState<CompanyProfile[]>([]);
+  const [curricula, setCurricula] = useState<Curriculum[]>([]);
+
+  // Single candidate fields
+  const [candidateName, setCandidateName] = useState("");
+  const [candidateEmail, setCandidateEmail] = useState("");
+
+  // Batch link fields
+  const [batchTitle, setBatchTitle] = useState("Campus Hiring Cohort 2026");
+  const [maxUses, setMaxUses] = useState(20);
+
+  // Shared configuration & Campus Calibration
+  const [academicYear, setAcademicYear] = useState<"2nd Year" | "3rd Year" | "4th Year">("4th Year");
+  const [interviewerName, setInterviewerName] = useState("Karthik Rao, Principal Engineer");
+  const [durationMinutes, setDurationMinutes] = useState(45);
+  const [maxViolations, setMaxViolations] = useState(3);
+  const [selectedCompanyId, setSelectedCompanyId] = useState<number | "">("");
+  const [customCompanyName, setCustomCompanyName] = useState("");
+  const [weights, setWeights] = useState({
+    dsa: 40,
+    cs_fundamentals: 25,
+    system_design: 20,
+    behavioral: 15,
+  });
+  const [selectedCurriculumId, setSelectedCurriculumId] = useState<number | "">("");
+
+  // Hybrid Topics: Multi-select preset chips + free-text custom topics
+  const [selectedPresetChips, setSelectedPresetChips] = useState<string[]>([]);
+  const [customTopicsFreeText, setCustomTopicsFreeText] = useState("");
+
+  // Resume state (single mode only, optional)
+  const [resumeRawText, setResumeRawText] = useState("");
+  const [resumeParsed, setResumeParsed] = useState<Record<string, unknown>>({});
+  const [uploadingResume, setUploadingResume] = useState(false);
+
+  // Optional Syllabus PDF / Text builder
+  const [syllabusMode, setSyllabusMode] = useState<"select" | "custom_text" | "custom_pdf">("select");
+  const [customTitle, setCustomTitle] = useState("");
+  const [customText, setCustomText] = useState("");
+  const [customPdfFile, setCustomPdfFile] = useState<File | null>(null);
+  const [parsingSyllabus, setParsingSyllabus] = useState(false);
+
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [createdInvite, setCreatedInvite] = useState<AssessmentSummary | null>(null);
+  const [createdBatch, setCreatedBatch] = useState<BatchLink | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    Promise.all([
+      apiClient.get<CompanyProfile[]>("/api/admin/company-profiles"),
+      apiClient.get<Curriculum[]>("/api/admin/curricula"),
+    ])
+      .then(([compRes, currRes]) => {
+        setCompanies(compRes.data);
+        setCurricula(currRes.data);
+        if (compRes.data.length > 0) {
+          const first = compRes.data[0];
+          setSelectedCompanyId(first.id);
+          setWeights({
+            dsa: first.dsa_weight,
+            cs_fundamentals: first.cs_fundamentals_weight,
+            system_design: first.system_design_weight,
+            behavioral: first.behavioral_weight,
+          });
+        }
+        if (currRes.data.length > 0) setSelectedCurriculumId(currRes.data[0].id);
+      })
+      .catch(() => setError("Failed to load configuration presets."));
+  }, []);
+
+  const togglePresetChip = (chip: string) => {
+    setSelectedPresetChips((prev) =>
+      prev.includes(chip) ? prev.filter((c) => c !== chip) : [...prev, chip]
+    );
+  };
+
+  const handleCompanyChange = (compId: number) => {
+    setSelectedCompanyId(compId);
+    const found = companies.find((c) => c.id === compId);
+    if (found) {
+      setWeights({
+        dsa: found.dsa_weight,
+        cs_fundamentals: found.cs_fundamentals_weight,
+        system_design: found.system_design_weight,
+        behavioral: found.behavioral_weight,
+      });
+    }
+  };
+
+  const totalWeight =
+    weights.dsa + weights.cs_fundamentals + weights.system_design + weights.behavioral;
+
+  const autoBalanceWeights = () => {
+    if (totalWeight <= 0) {
+      setWeights({ dsa: 40, cs_fundamentals: 25, system_design: 20, behavioral: 15 });
+      return;
+    }
+    const dsa = Math.round((weights.dsa / totalWeight) * 100);
+    const cs = Math.round((weights.cs_fundamentals / totalWeight) * 100);
+    const sd = Math.round((weights.system_design / totalWeight) * 100);
+    const beh = Math.max(0, 100 - dsa - cs - sd);
+    setWeights({ dsa, cs_fundamentals: cs, system_design: sd, behavioral: beh });
+  };
+
+  const buildCombinedCustomTopics = () => {
+    const parts: string[] = [];
+    if (customTopicsFreeText.trim()) {
+      parts.push(customTopicsFreeText.trim());
+    }
+    if (selectedPresetChips.length > 0) {
+      parts.push(selectedPresetChips.join(", "));
+    }
+    return parts.join(", ");
+  };
+
+  const handleResumeUpload = async (file: File) => {
+    setUploadingResume(true);
+    setError(null);
+    const formData = new FormData();
+    formData.append("file", file);
+    try {
+      const { data } = await apiClient.post<{
+        raw_text: string;
+        parsed: Record<string, unknown>;
+      }>("/api/admin/upload-resume", formData);
+      setResumeRawText(data.raw_text);
+      setResumeParsed(data.parsed);
+    } catch {
+      setError("Failed to parse PDF resume. Ensure it contains selectable text.");
+    } finally {
+      setUploadingResume(false);
+    }
+  };
+
+  const handleParseCustomSyllabus = async () => {
+    if (!customTitle.trim()) {
+      setError("Please enter a title for the custom syllabus or job description.");
+      return;
+    }
+    setParsingSyllabus(true);
+    setError(null);
+    try {
+      let created: Curriculum;
+      if (syllabusMode === "custom_pdf") {
+        if (!customPdfFile) {
+          setError("Please attach a PDF syllabus or job description.");
+          setParsingSyllabus(false);
+          return;
+        }
+        const formData = new FormData();
+        formData.append("title", customTitle);
+        formData.append("file", customPdfFile);
+        const res = await apiClient.post<Curriculum>("/api/admin/curricula/from-pdf", formData);
+        created = res.data;
+      } else {
+        const res = await apiClient.post<Curriculum>("/api/admin/curricula/from-text", {
+          title: customTitle,
+          raw_source_text: customText,
+        });
+        created = res.data;
+      }
+
+      setCurricula((prev) => [created, ...prev]);
+      setSelectedCurriculumId(created.id);
+      setSyllabusMode("select");
+      setCustomTitle("");
+      setCustomText("");
+      setCustomPdfFile(null);
+    } catch {
+      setError("Could not parse custom syllabus. Check input length and retry.");
+    } finally {
+      setParsingSyllabus(false);
+    }
+  };
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCompanyId || !selectedCurriculumId) {
+      setError("Select both a Company Interview Style and a Primary Curriculum.");
+      return;
+    }
+    if (totalWeight !== 100) {
+      setError(`Evaluation weights currently sum to ${totalWeight}%. Adjust them or click "Auto-Balance to 100%".`);
+      return;
+    }
+    setCreating(true);
+    setError(null);
+    const combinedCustomTopics = buildCombinedCustomTopics();
+
+    try {
+      if (linkMode === "batch") {
+        const { data } = await apiClient.post<BatchLink>("/api/admin/batch-links", {
+          title: batchTitle.trim() || "Group Technical Assessment",
+          interviewer_name: interviewerName,
+          curriculum_id: Number(selectedCurriculumId),
+          company_profile_id: Number(selectedCompanyId),
+          duration_minutes: durationMinutes,
+          academic_year: academicYear,
+          custom_topics_text: combinedCustomTopics,
+          custom_company_name: customCompanyName.trim(),
+          evaluation_weights: weights,
+          max_violations: maxViolations,
+          max_uses: maxUses,
+        });
+        setCreatedBatch(data);
+      } else {
+        const { data } = await apiClient.post<AssessmentSummary>("/api/admin/assessments", {
+          candidate_name: candidateName.trim(),
+          candidate_email: candidateEmail.trim(),
+          interviewer_name: interviewerName,
+          curriculum_id: Number(selectedCurriculumId),
+          company_profile_id: Number(selectedCompanyId),
+          duration_minutes: durationMinutes,
+          academic_year: academicYear,
+          custom_topics_text: combinedCustomTopics,
+          custom_company_name: customCompanyName.trim(),
+          evaluation_weights: weights,
+          max_violations: maxViolations,
+          resume_raw_text: resumeRawText,
+          resume_parsed_json: resumeParsed,
+        });
+        setCreatedInvite(data);
+      }
+    } catch {
+      setError("Failed to generate assessment link.");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const selectedCurriculum = curricula.find((c) => c.id === selectedCurriculumId);
+  const selectedCompany = companies.find((c) => c.id === selectedCompanyId);
+
+  const generatedUrl = createdInvite
+    ? `${window.location.origin}/assess/${createdInvite.invite_token}`
+    : createdBatch
+    ? `${window.location.origin}/join/${createdBatch.batch_code}`
+    : "";
+
+  return (
+    <AdminLayout
+      title="Create Assessment Invite"
+      subtitle="Calibrate academic year, combine preset tracks with free-text topics, and generate links"
+      actions={
+        <Link
+          to="/admin"
+          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
+        >
+          Back to Assessments
+        </Link>
+      }
+    >
+      <div className="max-w-4xl space-y-5">
+        {createdInvite || createdBatch ? (
+          <div className="bg-white border border-emerald-200 rounded-2xl p-8 shadow-sm space-y-5">
+            <div className="space-y-1">
+              <span className="text-xs font-semibold uppercase tracking-wider text-emerald-600">
+                {createdBatch ? "Reusable Batch Link Ready" : "Single-Use Invite Link Ready"}
+              </span>
+              <h2 className="text-xl font-bold text-slate-900">
+                {createdBatch
+                  ? `${createdBatch.title} (${createdBatch.academic_year} • Max ${createdBatch.max_uses})`
+                  : `Single-Use Link Ready for ${createdInvite?.candidate_name} (${createdInvite?.academic_year})`}
+              </h2>
+              {(createdInvite?.custom_topics_text || createdBatch?.custom_topics_text) && (
+                <p className="text-xs text-blue-700 font-medium">
+                  Priority Focus:{" "}
+                  {createdInvite?.custom_topics_text || createdBatch?.custom_topics_text}
+                </p>
+              )}
+              <p className="text-sm text-slate-600">
+                {createdBatch
+                  ? "Share this URL with your group. Each student checks in with their Full Name, Email, and Topic Track."
+                  : "Share this URL directly with the candidate. It opens the TechScreen Assessment portal with zero installation."}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <input
+                type="text"
+                readOnly
+                value={generatedUrl}
+                className="flex-1 bg-transparent font-mono text-xs sm:text-sm text-slate-800 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(generatedUrl);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+              >
+                {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? "Copied!" : "Copy URL"}
+              </button>
+              <a
+                href={generatedUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Preview Portal
+              </a>
+            </div>
+
+            <div className="flex items-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => navigate("/admin")}
+                className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold cursor-pointer"
+              >
+                Return to Dashboard
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCreatedInvite(null);
+                  setCreatedBatch(null);
+                  setCandidateName("");
+                  setCandidateEmail("");
+                  setResumeRawText("");
+                  setResumeParsed({});
+                }}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Create Another Link
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleCreate} className="space-y-5">
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl px-4 py-3">
+                {error}
+              </div>
+            )}
+
+            {/* Mode Toggle */}
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">Invitation Mode</h2>
+                <p className="text-xs text-slate-500">
+                  Private 1-to-1 invite or reusable batch link with a max-uses cap.
+                </p>
+              </div>
+              <div className="inline-flex rounded-lg bg-slate-100 p-1 border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setLinkMode("single")}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    linkMode === "single"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <User className="w-3.5 h-3.5" />
+                  Single Candidate Link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLinkMode("batch")}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    linkMode === "batch"
+                      ? "bg-white text-blue-700 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  Reusable Batch / Group Link
+                </button>
+              </div>
+            </div>
+
+            {/* 1. Candidate / Batch & Academic Year Calibration */}
+            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+              <h2 className="text-sm font-semibold text-slate-900">
+                {linkMode === "batch"
+                  ? "1. Batch Cohort, Academic Year & Quota Guard"
+                  : "1. Candidate Details & Campus Year Calibration"}
+              </h2>
+
+              {/* Academic Year Selector */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                  <GraduationCap className="w-4 h-4 text-blue-600" />
+                  Candidate Academic Year Calibration
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {ACADEMIC_YEARS.map((yr) => {
+                    const active = academicYear === yr.value;
+                    return (
+                      <button
+                        key={yr.value}
+                        type="button"
+                        onClick={() => setAcademicYear(yr.value)}
+                        className={`text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                          active
+                            ? "bg-blue-50 border-blue-500 ring-1 ring-blue-500"
+                            : "bg-slate-50/70 border-slate-200 hover:bg-slate-100/70"
+                        }`}
+                      >
+                        <div
+                          className={`text-xs font-bold ${
+                            active ? "text-blue-800" : "text-slate-900"
+                          }`}
+                        >
+                          {yr.title}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">{yr.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                {linkMode === "batch" ? (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Batch / Cohort Title
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={batchTitle}
+                        onChange={(e) => setBatchTitle(e.target.value)}
+                        placeholder="e.g., Campus Placement Batch - 3rd Year"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Max Uses Cap (Protects Free-Tier Quotas)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={500}
+                        required
+                        value={maxUses}
+                        onChange={(e) => setMaxUses(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Candidate Full Name
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={candidateName}
+                        onChange={(e) => setCandidateName(e.target.value)}
+                        placeholder="e.g., Ananya Sharma"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Candidate Email <span className="font-normal text-slate-400">(Optional)</span>
+                      </label>
+                      <input
+                        type="email"
+                        value={candidateEmail}
+                        onChange={(e) => setCandidateEmail(e.target.value)}
+                        placeholder="ananya@university.edu (optional)"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Interviewer Persona Name & Title
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={interviewerName}
+                    onChange={(e) => setInterviewerName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Duration (Minutes)
+                  </label>
+                  <input
+                    type="number"
+                    min={15}
+                    max={120}
+                    value={durationMinutes}
+                    onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Proctoring Strike Limit (Auto-Submit Threshold)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={maxViolations}
+                    onChange={(e) => setMaxViolations(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Hybrid Topic Selector (Preset Tracks + Free-Text Custom Topics + Optional PDF) */}
+            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+              <h2 className="text-sm font-semibold text-slate-900">
+                2. Company Style & Hybrid Topic Selection
+              </h2>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Company Calibration Preset
+                  </label>
+                  <select
+                    value={selectedCompanyId}
+                    onChange={(e) => handleCompanyChange(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    {companies.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Custom Company / Drive Label{" "}
+                    <span className="font-normal text-slate-400">(Optional override)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={customCompanyName}
+                    onChange={(e) => setCustomCompanyName(e.target.value)}
+                    placeholder="e.g., Infosys Specialist, Visa Campus, Startup SWE"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              {selectedCompany && (
+                <p className="text-xs text-slate-500 -mt-1">{selectedCompany.style_prompt}</p>
+              )}
+
+              {/* Editable % Weight Calibration Sliders */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-800">
+                    Customize Evaluation Weights (%)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-xs font-mono font-semibold px-2 py-0.5 rounded border tabular-nums ${
+                        totalWeight === 100
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : "bg-amber-50 text-amber-700 border-amber-200"
+                      }`}
+                    >
+                      Total: {totalWeight}%
+                    </span>
+                    {totalWeight !== 100 && (
+                      <button
+                        type="button"
+                        onClick={autoBalanceWeights}
+                        className="text-xs font-semibold text-blue-600 hover:text-blue-700 underline cursor-pointer"
+                      >
+                        Auto-Balance to 100%
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {(
+                    [
+                      { key: "dsa", label: "DSA %" },
+                      { key: "cs_fundamentals", label: "CS Core %" },
+                      { key: "system_design", label: "System Design %" },
+                      { key: "behavioral", label: "Behavioral %" },
+                    ] as const
+                  ).map((item) => (
+                    <div
+                      key={item.key}
+                      className="bg-white border border-slate-200 rounded-lg p-2.5 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-slate-700">{item.label}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={weights[item.key]}
+                          onChange={(e) =>
+                            setWeights((prev) => ({
+                              ...prev,
+                              [item.key]: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                            }))
+                          }
+                          className="w-14 text-right font-mono text-xs border border-slate-300 rounded px-1.5 py-0.5 tabular-nums"
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={weights[item.key]}
+                        onChange={(e) =>
+                          setWeights((prev) => ({
+                            ...prev,
+                            [item.key]: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full accent-blue-600 cursor-pointer"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Hybrid Split: Preset Multi-Select Chips + Free-Text Custom Topics */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
+                <div className="space-y-2.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Preset Tracks & Multi-Select Focus Chips
+                  </label>
+                  <select
+                    value={selectedCurriculumId}
+                    onChange={(e) => setSelectedCurriculumId(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    {curricula.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.is_preset ? "[Preset] " : "[Custom] "}
+                        {c.title}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {QUICK_PRESET_CHIPS.map((chip) => {
+                      const active = selectedPresetChips.includes(chip);
+                      return (
+                        <button
+                          key={chip}
+                          type="button"
+                          onClick={() => togglePresetChip(chip)}
+                          className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                            active
+                              ? "bg-blue-600 text-white border-blue-600"
+                              : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                          }`}
+                        >
+                          {active ? "✓ " : "+ "}
+                          {chip}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Custom Topics / Free-Text Focus Areas{" "}
+                    <span className="font-normal text-slate-400">(Saved directly on invite)</span>
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={customTopicsFreeText}
+                    onChange={(e) => setCustomTopicsFreeText(e.target.value)}
+                    placeholder="Type any topics freely, e.g.: SQL Joins & Normalization, Deadlocks, Binary Search Trees, React Hooks, OOPS Polymorphism"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    80%+ of Karthik Rao's technical questions and coding problem will target these
+                    topics + selected tracks.
+                  </p>
+                </div>
+              </div>
+
+              {/* Optional Syllabus PDF / Text Uploader */}
+              <div className="pt-3 border-t border-slate-100 space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSyllabusMode("select")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                      syllabusMode === "select"
+                        ? "bg-slate-900 text-white"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    Inspect Track Breakdown
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyllabusMode("custom_text")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                      syllabusMode === "custom_text"
+                        ? "bg-slate-900 text-white"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Save New Syllabus From Text
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyllabusMode("custom_pdf")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                      syllabusMode === "custom_pdf"
+                        ? "bg-slate-900 text-white"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Upload Optional Syllabus PDF
+                  </button>
+                </div>
+
+                {syllabusMode === "select" ? (
+                  selectedCurriculum && (
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
+                      <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                        <BookOpen className="w-3.5 h-3.5 text-blue-600" />
+                        Primary Track Competencies ({selectedCurriculum.parsed_topics_json.length})
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {selectedCurriculum.parsed_topics_json.map((t, i) => (
+                          <div
+                            key={i}
+                            className="bg-white border border-slate-200 rounded-lg p-2 text-xs"
+                          >
+                            <div className="font-semibold text-slate-800">
+                              {t.topic} ({t.weight}%)
+                            </div>
+                            <div className="text-slate-500 mt-0.5">{t.sample_focus}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                ) : (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                    <input
+                      type="text"
+                      value={customTitle}
+                      onChange={(e) => setCustomTitle(e.target.value)}
+                      placeholder="Track Title (e.g., Semester 6 CS Syllabus)"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    />
+                    {syllabusMode === "custom_text" ? (
+                      <textarea
+                        rows={3}
+                        value={customText}
+                        onChange={(e) => setCustomText(e.target.value)}
+                        placeholder="Paste syllabus or job description..."
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      />
+                    ) : (
+                      <input
+                        type="file"
+                        accept=".pdf"
+                        onChange={(e) => setCustomPdfFile(e.target.files?.[0] || null)}
+                        className="block w-full text-xs text-slate-600"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      disabled={parsingSyllabus}
+                      onClick={handleParseCustomSyllabus}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {parsingSyllabus && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      Parse & Attach Syllabus
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* 3. Resume Upload (Single Candidate mode only, Completely Optional) */}
+            {linkMode === "single" && (
+              <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">
+                      3. Candidate Resume{" "}
+                      <span className="text-xs font-normal text-slate-500">
+                        (Completely Optional)
+                      </span>
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Leave blank to skip resume questions and focus directly on your selected
+                      topics (saves parsing tokens).
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">
+                    {uploadingResume ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    Upload Resume PDF
+                    <input
+                      type="file"
+                      accept=".pdf"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleResumeUpload(f);
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {Array.isArray(resumeParsed.skills) && resumeParsed.skills.length > 0 && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5 text-xs">
+                    <div className="font-semibold text-slate-800 flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5 text-blue-600" />
+                      Extracted Skills
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(resumeParsed.skills as string[]).map((s, idx) => (
+                        <span
+                          key={idx}
+                          className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200"
+                        >
+                          {s}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={creating}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-sm disabled:opacity-60 cursor-pointer"
+              >
+                {creating && <Loader2 className="w-4 h-4 animate-spin" />}
+                {linkMode === "batch"
+                  ? "Generate Reusable Batch Link"
+                  : "Generate Single-Use Candidate Invite"}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </AdminLayout>
+  );
+};
