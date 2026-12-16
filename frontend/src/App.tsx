@@ -27,6 +27,9 @@ const LazyAdminCurricula = lazy(() =>
 const LazyAdminCompanies = lazy(() =>
   import("./pages/AdminCompanies").then((m) => ({ default: m.AdminCompanies }))
 );
+const LazyCandidateExam = lazy(() =>
+  import("./pages/CandidateExam").then((m) => ({ default: m.CandidateExam }))
+);
 
 const AdminRouteGuard: React.FC<{ children: React.ReactElement }> = ({ children }) => {
   const token = localStorage.getItem("ts_admin_token");
@@ -78,6 +81,7 @@ export function App() {
         <Route path="/lock-screen" element={<SecondaryLockScreen />} />
         <Route path="/join/:batchCode" element={<CandidateBatchJoin />} />
         <Route path="/assess/:inviteToken" element={<CandidatePreCheck />} />
+        <Route path="/assess/:inviteToken/exam" element={<LazyCandidateExam />} />
         <Route path="/assess/:inviteToken/live" element={<CandidateInterview />} />
         <Route path="/assess/:inviteToken/complete" element={<CandidateComplete />} />
 

@@ -30,12 +30,30 @@ class CompanyProfileOut(BaseModel):
     id: int
     name: str
     style_prompt: str
+    custom_notes: str = ""
+    is_preset: bool = True
+    oa_exam_weight: int = 0
     dsa_weight: int
+    machine_coding_lld_weight: int = 0
     cs_fundamentals_weight: int
     system_design_weight: int
+    debugging_code_review_weight: int = 0
     behavioral_weight: int
 
     model_config = {"from_attributes": True}
+
+
+class CompanyProfileCreateRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    style_prompt: str = Field(min_length=5, max_length=2000)
+    custom_notes: str = Field(default="", max_length=2000)
+    oa_exam_weight: int = Field(default=0, ge=0, le=100)
+    dsa_weight: int = Field(default=30, ge=0, le=100)
+    machine_coding_lld_weight: int = Field(default=0, ge=0, le=100)
+    cs_fundamentals_weight: int = Field(default=25, ge=0, le=100)
+    system_design_weight: int = Field(default=20, ge=0, le=100)
+    debugging_code_review_weight: int = Field(default=10, ge=0, le=100)
+    behavioral_weight: int = Field(default=15, ge=0, le=100)
 
 
 class TopicSpec(BaseModel):
@@ -67,16 +85,25 @@ class CurriculumOut(BaseModel):
 
 
 class EvaluationWeights(BaseModel):
-    dsa: int = Field(default=40, ge=0, le=100)
+    oa_exam: int = Field(default=0, ge=0, le=100)
+    dsa: int = Field(default=35, ge=0, le=100)
+    machine_coding_lld: int = Field(default=0, ge=0, le=100)
     cs_fundamentals: int = Field(default=25, ge=0, le=100)
     system_design: int = Field(default=20, ge=0, le=100)
+    debugging_code_review: int = Field(default=5, ge=0, le=100)
     behavioral: int = Field(default=15, ge=0, le=100)
 
 
 class CompanyProfileUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    style_prompt: Optional[str] = Field(default=None, min_length=5, max_length=2000)
+    custom_notes: Optional[str] = Field(default=None, max_length=2000)
+    oa_exam_weight: int = Field(default=0, ge=0, le=100)
     dsa_weight: int = Field(ge=0, le=100)
+    machine_coding_lld_weight: int = Field(default=0, ge=0, le=100)
     cs_fundamentals_weight: int = Field(ge=0, le=100)
     system_design_weight: int = Field(ge=0, le=100)
+    debugging_code_review_weight: int = Field(default=0, ge=0, le=100)
     behavioral_weight: int = Field(ge=0, le=100)
 
 
@@ -95,6 +122,8 @@ class AssessmentCreateRequest(BaseModel):
     custom_topics_text: str = Field(default="", max_length=2000)
     custom_company_name: str = Field(default="", max_length=120)
     evaluation_weights: Optional[EvaluationWeights] = None
+    assessment_mode: Literal["OA_EXAM", "LIVE_INTERVIEW", "FULL_LOOP"] = "LIVE_INTERVIEW"
+    negative_marking: bool = False
     max_violations: int = Field(default=3, ge=1, le=20)
     resume_raw_text: str = ""
     resume_parsed_json: Optional[dict[str, Any]] = Field(default_factory=dict)
@@ -121,6 +150,9 @@ class AssessmentSummaryOut(BaseModel):
     custom_topics_text: str = ""
     custom_company_name: str = ""
     evaluation_weights: dict[str, int] = Field(default_factory=dict)
+    assessment_mode: str = "LIVE_INTERVIEW"
+    negative_marking: bool = False
+    oa_exam_state_json: dict[str, Any] = Field(default_factory=dict)
     max_violations: int = 3
     integrity_violations_count: int = 0
     proctoring_events: list[dict[str, Any]] = Field(default_factory=list)
@@ -162,6 +194,8 @@ class BatchLinkCreateRequest(BaseModel):
     custom_topics_text: str = Field(default="", max_length=2000)
     custom_company_name: str = Field(default="", max_length=120)
     evaluation_weights: Optional[EvaluationWeights] = None
+    assessment_mode: Literal["OA_EXAM", "LIVE_INTERVIEW", "FULL_LOOP"] = "LIVE_INTERVIEW"
+    negative_marking: bool = False
     max_violations: int = Field(default=3, ge=1, le=20)
     max_uses: int = Field(default=20, ge=1, le=500)
 
@@ -180,6 +214,8 @@ class BatchLinkOut(BaseModel):
     custom_topics_text: str = ""
     custom_company_name: str = ""
     evaluation_weights: dict[str, int] = Field(default_factory=dict)
+    assessment_mode: str = "LIVE_INTERVIEW"
+    negative_marking: bool = False
     max_violations: int = 3
     max_uses: int
     used_count: int
@@ -307,6 +343,9 @@ class CandidateValidateOut(BaseModel):
     curriculum_title: str
     duration_minutes: int
     academic_year: str = "4th Year"
+    assessment_mode: str = "LIVE_INTERVIEW"
+    negative_marking: bool = False
+    oa_completed: bool = False
     max_violations: int = 3
     integrity_violations_count: int = 0
     status: str
@@ -403,3 +442,67 @@ class ProctorEventResponse(BaseModel):
     focus_violations_count: int
     max_violations: int
     should_terminate: bool
+
+
+# ==============================================================================
+# ONLINE ASSESSMENT (OA / EXAM MODE) SCHEMAS
+# ==============================================================================
+
+
+class OAMCQQuestionOut(BaseModel):
+    id: str
+    category: str
+    topic: str
+    question: str
+    options: list[str]
+
+
+class OACodingProblemOut(BaseModel):
+    id: str
+    problem_type: Literal["CODING", "DEBUGGING"] = "CODING"
+    problem_title: str
+    problem_statement: str
+    constraints: list[str] = Field(default_factory=list)
+    examples: list[dict[str, str]] = Field(default_factory=list)
+    starter_code: dict[str, str] = Field(default_factory=dict)
+    test_cases: list[CodingTestCase] = Field(default_factory=list)
+
+
+class OAStartResponse(BaseModel):
+    status: str
+    assessment_mode: str
+    started_at: datetime
+    duration_minutes: int
+    negative_marking: bool
+    mcqs: list[OAMCQQuestionOut]
+    coding_problems: list[OACodingProblemOut]
+
+
+class OARunProblemRequest(BaseModel):
+    problem_id: str
+    language: Literal["python", "cpp", "java"]
+    source_code: str = Field(min_length=1)
+
+
+class OACodingSolutionItem(BaseModel):
+    problem_id: str
+    language: Literal["python", "cpp", "java"]
+    source_code: str
+
+
+class OASubmitRequest(BaseModel):
+    mcq_answers: dict[str, int] = Field(default_factory=dict)
+    marked_for_review: list[str] = Field(default_factory=list)
+    coding_solutions: list[OACodingSolutionItem] = Field(default_factory=list)
+
+
+class OASubmitResponse(BaseModel):
+    status: str
+    mcq_score: float
+    mcq_max_score: float
+    mcq_accuracy: float
+    coding_score: float
+    overall_oa_score: float
+    oa_cutoff_passed: bool
+    next_route: str
+    summary_message: str

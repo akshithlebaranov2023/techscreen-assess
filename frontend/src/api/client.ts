@@ -46,9 +46,14 @@ export interface CompanyProfile {
   id: number;
   name: string;
   style_prompt: string;
+  custom_notes?: string;
+  is_preset?: boolean;
+  oa_exam_weight: number;
   dsa_weight: number;
+  machine_coding_lld_weight: number;
   cs_fundamentals_weight: number;
   system_design_weight: number;
+  debugging_code_review_weight: number;
   behavioral_weight: number;
 }
 
@@ -82,10 +87,34 @@ export interface BatchLink {
   custom_topics_text?: string;
   custom_company_name?: string;
   evaluation_weights?: {
+    oa_exam: number;
     dsa: number;
+    machine_coding_lld: number;
     cs_fundamentals: number;
     system_design: number;
+    debugging_code_review: number;
     behavioral: number;
+  };
+  assessment_mode?: "OA_EXAM" | "LIVE_INTERVIEW" | "FULL_LOOP";
+  negative_marking?: boolean;
+  oa_exam_state_json?: {
+    oa_submitted?: boolean;
+    mcq_score?: number;
+    mcq_max_score?: number;
+    mcq_accuracy?: number;
+    coding_score?: number;
+    overall_oa_score?: number;
+    oa_cutoff_passed?: boolean;
+    mcq_breakdown?: Array<{
+      id: string;
+      topic: string;
+      category: string;
+      question: string;
+      chosen_index: number | null;
+      correct_index: number;
+      is_correct: boolean;
+      explanation: string;
+    }>;
   };
   max_violations?: number;
   max_uses: number;
@@ -138,10 +167,34 @@ export interface AssessmentSummary {
   custom_topics_text?: string;
   custom_company_name?: string;
   evaluation_weights?: {
+    oa_exam: number;
     dsa: number;
+    machine_coding_lld: number;
     cs_fundamentals: number;
     system_design: number;
+    debugging_code_review: number;
     behavioral: number;
+  };
+  assessment_mode?: "OA_EXAM" | "LIVE_INTERVIEW" | "FULL_LOOP";
+  negative_marking?: boolean;
+  oa_exam_state_json?: {
+    oa_submitted?: boolean;
+    mcq_score?: number;
+    mcq_max_score?: number;
+    mcq_accuracy?: number;
+    coding_score?: number;
+    overall_oa_score?: number;
+    oa_cutoff_passed?: boolean;
+    mcq_breakdown?: Array<{
+      id: string;
+      topic: string;
+      category: string;
+      question: string;
+      chosen_index: number | null;
+      correct_index: number;
+      is_correct: boolean;
+      explanation: string;
+    }>;
   };
   max_violations?: number;
   integrity_violations_count?: number;
@@ -236,6 +289,9 @@ export interface CandidateValidateInfo {
   curriculum_title: string;
   duration_minutes: number;
   academic_year?: string;
+  assessment_mode?: "OA_EXAM" | "LIVE_INTERVIEW" | "FULL_LOOP";
+  negative_marking?: boolean;
+  oa_completed?: boolean;
   max_violations?: number;
   integrity_violations_count?: number;
   status: "PENDING" | "IN_PROGRESS" | "COMPLETED";
@@ -259,6 +315,47 @@ export interface CandidateAnswerData {
   should_conclude: boolean;
   is_local_repeat?: boolean;
   repeat_message?: string | null;
+}
+
+export interface OAMCQQuestion {
+  id: string;
+  category: string;
+  topic: string;
+  question: string;
+  options: string[];
+}
+
+export interface OACodingProblem {
+  id: string;
+  problem_type: "CODING" | "DEBUGGING";
+  problem_title: string;
+  problem_statement: string;
+  constraints: string[];
+  examples: Array<{ input: string; output: string }>;
+  starter_code: Record<"python" | "cpp" | "java", string>;
+  test_cases: CodingTestCase[];
+}
+
+export interface OAStartData {
+  status: string;
+  assessment_mode: string;
+  started_at: string;
+  duration_minutes: number;
+  negative_marking: boolean;
+  mcqs: OAMCQQuestion[];
+  coding_problems: OACodingProblem[];
+}
+
+export interface OASubmitResult {
+  status: string;
+  mcq_score: number;
+  mcq_max_score: number;
+  mcq_accuracy: number;
+  coding_score: number;
+  overall_oa_score: number;
+  oa_cutoff_passed: boolean;
+  next_route: string;
+  summary_message: string;
 }
 
 export interface SampleTestsRunResult {

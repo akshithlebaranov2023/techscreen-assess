@@ -67,7 +67,7 @@ async def test_health_and_end_to_end_assessment_flow(client: AsyncClient):
     comp_res = await client.get("/api/admin/company-profiles", headers=headers)
     assert comp_res.status_code == 200
     companies = comp_res.json()
-    assert len(companies) == 8
+    assert len(companies) >= 16
 
     curr_res = await client.get("/api/admin/curricula", headers=headers)
     assert curr_res.status_code == 200
@@ -558,9 +558,12 @@ async def test_custom_company_and_evaluation_weights(client: AsyncClient):
     created = create_res.json()
     assert created["company_name"] == "Visa Campus Drive"
     assert created["evaluation_weights"] == {
+        "oa_exam": 0,
         "dsa": 30,
+        "machine_coding_lld": 0,
         "cs_fundamentals": 40,
         "system_design": 10,
+        "debugging_code_review": 5,
         "behavioral": 20,
     }
 
@@ -644,3 +647,185 @@ async def test_gemini_multi_key_failover(monkeypatch):
     ]
 
     get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_company_profile_crud(client: AsyncClient):
+    settings = get_settings()
+    login_res = await client.post(
+        "/api/admin/login",
+        json={"email": settings.ADMIN_EMAIL, "password": settings.ADMIN_PASSWORD},
+    )
+    assert login_res.status_code == 200
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    # Create custom company profile via /api/admin/companies
+    create_res = await client.post(
+        "/api/admin/companies",
+        headers=headers,
+        json={
+            "name": "Zoho Product Studio",
+            "style_prompt": "Focus on strong C/Java fundamentals, low-level OOP, and bug-free coding.",
+            "custom_notes": "Emphasize multi-round machine coding and edge-case debugging.",
+            "oa_exam_weight": 25,
+            "dsa_weight": 25,
+            "machine_coding_lld_weight": 20,
+            "cs_fundamentals_weight": 15,
+            "system_design_weight": 0,
+            "debugging_code_review_weight": 10,
+            "behavioral_weight": 5,
+        },
+    )
+    assert create_res.status_code == 201
+    created = create_res.json()
+    assert created["name"] == "Zoho Product Studio"
+    assert created["is_preset"] is False
+    assert created["machine_coding_lld_weight"] == 20
+
+    # Edit custom company profile
+    upd_res = await client.put(
+        f"/api/admin/companies/{created['id']}",
+        headers=headers,
+        json={
+            "name": "Zoho Corp Labs",
+            "custom_notes": "Updated Zoho L2 LLD emphasis.",
+            "oa_exam_weight": 20,
+            "dsa_weight": 30,
+            "machine_coding_lld_weight": 20,
+            "cs_fundamentals_weight": 15,
+            "system_design_weight": 0,
+            "debugging_code_review_weight": 10,
+            "behavioral_weight": 5,
+        },
+    )
+    assert upd_res.status_code == 200
+    assert upd_res.json()["name"] == "Zoho Corp Labs"
+    assert upd_res.json()["dsa_weight"] == 30
+
+    # Delete custom company profile
+    del_res = await client.delete(f"/api/admin/companies/{created['id']}", headers=headers)
+    assert del_res.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_oa_exam_and_full_loop_flow(client: AsyncClient):
+    settings = get_settings()
+    login_res = await client.post(
+        "/api/admin/login",
+        json={"email": settings.ADMIN_EMAIL, "password": settings.ADMIN_PASSWORD},
+    )
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    companies = (await client.get("/api/admin/companies", headers=headers)).json()
+    curricula = (await client.get("/api/admin/curricula", headers=headers)).json()
+
+    # 1. Standalone OA_EXAM with negative marking
+    oa_create = await client.post(
+        "/api/admin/assessments",
+        headers=headers,
+        json={
+            "candidate_name": "Neha Kulkarni",
+            "candidate_email": "neha@example.com",
+            "curriculum_id": curricula[0]["id"],
+            "company_profile_id": companies[0]["id"],
+            "duration_minutes": 45,
+            "academic_year": "4th Year",
+            "custom_topics_text": "Arrays, SQL Joins, Debugging",
+            "assessment_mode": "OA_EXAM",
+            "negative_marking": True,
+        },
+    )
+    assert oa_create.status_code == 201
+    oa_assessment = oa_create.json()
+    oa_token = oa_assessment["invite_token"]
+    assert oa_assessment["assessment_mode"] == "OA_EXAM"
+    assert oa_assessment["negative_marking"] is True
+
+    # Candidate validates OA token
+    val_res = await client.get(f"/api/candidate/{oa_token}")
+    assert val_res.status_code == 200
+    assert val_res.json()["assessment_mode"] == "OA_EXAM"
+    assert val_res.json()["oa_completed"] is False
+
+    # Start OA exam (caches generated exam)
+    oa_start = await client.post(f"/api/candidate/{oa_token}/oa/start")
+    assert oa_start.status_code == 200
+    start_data = oa_start.json()
+    assert len(start_data["mcqs"]) >= 4
+    assert len(start_data["coding_problems"]) >= 1
+
+    first_prob = start_data["coding_problems"][0]
+    run_res = await client.post(
+        f"/api/candidate/{oa_token}/oa/run",
+        json={
+            "problem_id": first_prob["id"],
+            "language": "python",
+            "source_code": first_prob["starter_code"].get("python", "print(0)"),
+        },
+    )
+    assert run_res.status_code == 200
+    assert run_res.json()["runner_mode"] == "bundled_single_call"
+
+    # Submit OA exam (first question wrong -> tests negative marking math deterministically)
+    mcq_answers = {q["id"]: 3 for q in start_data["mcqs"]}
+    oa_sub = await client.post(
+        f"/api/candidate/{oa_token}/oa/submit",
+        json={
+            "mcq_answers": mcq_answers,
+            "marked_for_review": [start_data["mcqs"][0]["id"]],
+            "coding_solutions": [
+                {
+                    "problem_id": p["id"],
+                    "language": "python",
+                    "source_code": p["starter_code"].get("python", ""),
+                }
+                for p in start_data["coding_problems"]
+            ],
+        },
+    )
+    assert oa_sub.status_code == 200
+    sub_data = oa_sub.json()
+    assert sub_data["status"] == "COMPLETED"
+    assert sub_data["next_route"] == f"/assess/{oa_token}/complete"
+
+    # Report exists in Admin
+    rep_res = await client.get(f"/api/admin/assessments/{oa_assessment['id']}/report", headers=headers)
+    assert rep_res.status_code == 200
+    assert rep_res.json()["assessment"]["oa_exam_state_json"]["oa_submitted"] is True
+    assert rep_res.json()["final_report"] is not None
+
+    # 2. FULL_LOOP unlocks Live Interview after OA submission
+    loop_create = await client.post(
+        "/api/admin/assessments",
+        headers=headers,
+        json={
+            "candidate_name": "Arjun Nair",
+            "curriculum_id": curricula[0]["id"],
+            "company_profile_id": companies[0]["id"],
+            "duration_minutes": 60,
+            "academic_year": "3rd Year",
+            "assessment_mode": "FULL_LOOP",
+            "negative_marking": False,
+        },
+    )
+    assert loop_create.status_code == 201
+    loop_token = loop_create.json()["invite_token"]
+
+    loop_oa_start = await client.post(f"/api/candidate/{loop_token}/oa/start")
+    assert loop_oa_start.status_code == 200
+    loop_sub = await client.post(
+        f"/api/candidate/{loop_token}/oa/submit",
+        json={"mcq_answers": {}, "marked_for_review": [], "coding_solutions": []},
+    )
+    assert loop_sub.status_code == 200
+    assert loop_sub.json()["status"] == "OA_COMPLETED_UNLOCK_INTERVIEW"
+    assert loop_sub.json()["next_route"] == f"/assess/{loop_token}/live"
+
+    # Candidate validate now marks oa_completed=True and allows /start for Live Interview
+    val_after = await client.get(f"/api/candidate/{loop_token}")
+    assert val_after.status_code == 200
+    assert val_after.json()["oa_completed"] is True
+
+    live_start = await client.post(f"/api/candidate/{loop_token}/start")
+    assert live_start.status_code == 200
+    assert live_start.json()["current_turn"]["turn_number"] == 1

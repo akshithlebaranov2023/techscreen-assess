@@ -70,16 +70,21 @@ export const CreateAssessment: React.FC = () => {
 
   // Shared configuration & Campus Calibration
   const [academicYear, setAcademicYear] = useState<"2nd Year" | "3rd Year" | "4th Year">("4th Year");
+  const [assessmentMode, setAssessmentMode] = useState<"OA_EXAM" | "LIVE_INTERVIEW" | "FULL_LOOP">("LIVE_INTERVIEW");
+  const [negativeMarking, setNegativeMarking] = useState(false);
   const [interviewerName, setInterviewerName] = useState("Karthik Rao, Principal Engineer");
   const [durationMinutes, setDurationMinutes] = useState(45);
   const [maxViolations, setMaxViolations] = useState(3);
   const [selectedCompanyId, setSelectedCompanyId] = useState<number | "">("");
   const [customCompanyName, setCustomCompanyName] = useState("");
   const [weights, setWeights] = useState({
-    dsa: 40,
-    cs_fundamentals: 25,
-    system_design: 20,
-    behavioral: 15,
+    oa_exam: 15,
+    dsa: 30,
+    machine_coding_lld: 10,
+    cs_fundamentals: 20,
+    system_design: 10,
+    debugging_code_review: 5,
+    behavioral: 10,
   });
   const [selectedCurriculumId, setSelectedCurriculumId] = useState<number | "">("");
 
@@ -117,9 +122,12 @@ export const CreateAssessment: React.FC = () => {
           const first = compRes.data[0];
           setSelectedCompanyId(first.id);
           setWeights({
+            oa_exam: first.oa_exam_weight || 0,
             dsa: first.dsa_weight,
+            machine_coding_lld: first.machine_coding_lld_weight || 0,
             cs_fundamentals: first.cs_fundamentals_weight,
             system_design: first.system_design_weight,
+            debugging_code_review: first.debugging_code_review_weight || 0,
             behavioral: first.behavioral_weight,
           });
         }
@@ -139,27 +147,55 @@ export const CreateAssessment: React.FC = () => {
     const found = companies.find((c) => c.id === compId);
     if (found) {
       setWeights({
+        oa_exam: found.oa_exam_weight || 0,
         dsa: found.dsa_weight,
+        machine_coding_lld: found.machine_coding_lld_weight || 0,
         cs_fundamentals: found.cs_fundamentals_weight,
         system_design: found.system_design_weight,
+        debugging_code_review: found.debugging_code_review_weight || 0,
         behavioral: found.behavioral_weight,
       });
     }
   };
 
   const totalWeight =
-    weights.dsa + weights.cs_fundamentals + weights.system_design + weights.behavioral;
+    weights.oa_exam +
+    weights.dsa +
+    weights.machine_coding_lld +
+    weights.cs_fundamentals +
+    weights.system_design +
+    weights.debugging_code_review +
+    weights.behavioral;
 
   const autoBalanceWeights = () => {
     if (totalWeight <= 0) {
-      setWeights({ dsa: 40, cs_fundamentals: 25, system_design: 20, behavioral: 15 });
+      setWeights({
+        oa_exam: 15,
+        dsa: 30,
+        machine_coding_lld: 10,
+        cs_fundamentals: 20,
+        system_design: 10,
+        debugging_code_review: 5,
+        behavioral: 10,
+      });
       return;
     }
+    const oa = Math.round((weights.oa_exam / totalWeight) * 100);
     const dsa = Math.round((weights.dsa / totalWeight) * 100);
+    const lld = Math.round((weights.machine_coding_lld / totalWeight) * 100);
     const cs = Math.round((weights.cs_fundamentals / totalWeight) * 100);
     const sd = Math.round((weights.system_design / totalWeight) * 100);
-    const beh = Math.max(0, 100 - dsa - cs - sd);
-    setWeights({ dsa, cs_fundamentals: cs, system_design: sd, behavioral: beh });
+    const dbg = Math.round((weights.debugging_code_review / totalWeight) * 100);
+    const beh = Math.max(0, 100 - oa - dsa - lld - cs - sd - dbg);
+    setWeights({
+      oa_exam: oa,
+      dsa,
+      machine_coding_lld: lld,
+      cs_fundamentals: cs,
+      system_design: sd,
+      debugging_code_review: dbg,
+      behavioral: beh,
+    });
   };
 
   const buildCombinedCustomTopics = () => {
@@ -259,6 +295,8 @@ export const CreateAssessment: React.FC = () => {
           custom_topics_text: combinedCustomTopics,
           custom_company_name: customCompanyName.trim(),
           evaluation_weights: weights,
+          assessment_mode: assessmentMode,
+          negative_marking: negativeMarking,
           max_violations: maxViolations,
           max_uses: maxUses,
         });
@@ -275,6 +313,8 @@ export const CreateAssessment: React.FC = () => {
           custom_topics_text: combinedCustomTopics,
           custom_company_name: customCompanyName.trim(),
           evaluation_weights: weights,
+          assessment_mode: assessmentMode,
+          negative_marking: negativeMarking,
           max_violations: maxViolations,
           resume_raw_text: resumeRawText,
           resume_parsed_json: resumeParsed,
@@ -440,6 +480,69 @@ export const CreateAssessment: React.FC = () => {
                   ? "1. Batch Cohort, Academic Year & Quota Guard"
                   : "1. Candidate Details & Campus Year Calibration"}
               </h2>
+
+              {/* Assessment Mode Selector */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 block">
+                  Assessment Mode
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {(
+                    [
+                      {
+                        value: "OA_EXAM",
+                        title: "Online Assessment (OA Exam)",
+                        desc: "Timed MCQs + Output Prediction + Coding/Debugging (No Voice)",
+                      },
+                      {
+                        value: "LIVE_INTERVIEW",
+                        title: "Live AI Technical + HR Interview",
+                        desc: "Karthik Rao Voice Panel + Live Coding + Behavioral",
+                      },
+                      {
+                        value: "FULL_LOOP",
+                        title: "Full Placement Loop (OA → Live)",
+                        desc: "Timed OA Exam first, then unlocks Live Interview",
+                      },
+                    ] as const
+                  ).map((m) => {
+                    const active = assessmentMode === m.value;
+                    return (
+                      <button
+                        key={m.value}
+                        type="button"
+                        onClick={() => setAssessmentMode(m.value)}
+                        className={`text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                          active
+                            ? "bg-slate-900 text-white border-slate-900"
+                            : "bg-slate-50/70 border-slate-200 hover:bg-slate-100/70 text-slate-900"
+                        }`}
+                      >
+                        <div className="text-xs font-bold">{m.title}</div>
+                        <div
+                          className={`text-[11px] mt-0.5 ${
+                            active ? "text-slate-300" : "text-slate-500"
+                          }`}
+                        >
+                          {m.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {assessmentMode !== "LIVE_INTERVIEW" && (
+                  <label className="inline-flex items-center gap-2 pt-1.5 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={negativeMarking}
+                      onChange={(e) => setNegativeMarking(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600"
+                    />
+                    Enable Negative Marking on Section A MCQs (-0.25 per wrong answer)
+                  </label>
+                )}
+              </div>
 
               {/* Academic Year Selector */}
               <div className="space-y-1.5">
@@ -654,9 +757,12 @@ export const CreateAssessment: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {(
                     [
+                      { key: "oa_exam", label: "OA Exam %" },
                       { key: "dsa", label: "DSA %" },
+                      { key: "machine_coding_lld", label: "LLD / Machine %" },
                       { key: "cs_fundamentals", label: "CS Core %" },
-                      { key: "system_design", label: "System Design %" },
+                      { key: "system_design", label: "Sys Design %" },
+                      { key: "debugging_code_review", label: "Debugging %" },
                       { key: "behavioral", label: "Behavioral %" },
                     ] as const
                   ).map((item) => (

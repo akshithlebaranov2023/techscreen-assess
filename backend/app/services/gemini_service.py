@@ -64,10 +64,20 @@ def build_interviewer_system_instruction(
 ) -> str:
     """Compact system prompt for Karthik Rao calibrated for Indian campus placements."""
     cal = get_year_calibration(academic_year)
-    w = evaluation_weights or {"dsa": 40, "cs_fundamentals": 25, "system_design": 20, "behavioral": 15}
+    w = evaluation_weights or {
+        "oa_exam": 0,
+        "dsa": 35,
+        "machine_coding_lld": 0,
+        "cs_fundamentals": 25,
+        "system_design": 20,
+        "debugging_code_review": 5,
+        "behavioral": 15,
+    }
     weight_str = (
-        f"DSA {w.get('dsa', 40)}%, CS Fundamentals {w.get('cs_fundamentals', 25)}%, "
-        f"System Design {w.get('system_design', 20)}%, Behavioral {w.get('behavioral', 15)}%"
+        f"OA {w.get('oa_exam', 0)}%, DSA {w.get('dsa', 35)}%, "
+        f"Machine Coding/LLD {w.get('machine_coding_lld', 0)}%, "
+        f"CS Core {w.get('cs_fundamentals', 25)}%, System Design {w.get('system_design', 20)}%, "
+        f"Debugging {w.get('debugging_code_review', 5)}%, Behavioral {w.get('behavioral', 15)}%"
     )
     return (
         f"You are {interviewer_name}, Principal Software Engineer (15+ yrs exp, Hyderabad/Bengaluru) "
@@ -989,3 +999,184 @@ def _default_coding_problem(
             {"input": "1 5\n5", "expected_output": "1", "is_hidden": True},
         ],
     }
+
+
+# ==============================================================================
+# 4. SINGLE-CALL OA EXAM GENERATOR (MAX 1200 OUTPUT TOKENS)
+# ==============================================================================
+
+
+async def generate_oa_exam(
+    company_name: str,
+    company_style_prompt: str,
+    custom_notes: str,
+    topics: list[dict[str, Any]],
+    academic_year: str = "4th Year",
+    custom_topics_text: str = "",
+) -> tuple[dict[str, Any], dict[str, int]]:
+    """Generate all OA Exam MCQs + 2 Coding/Debugging problems in ONE call (max_output_tokens=1200)."""
+    priority_topics = _extract_priority_topics(topics, custom_topics_text)
+    cal = get_year_calibration(academic_year)
+
+    prompt = (
+        f"Generate ONE complete Online Assessment (OA) for {company_name} ({academic_year}, {cal['coding_level']}). "
+        f"Style: {company_style_prompt[:140]}. Notes: {custom_notes[:140]}. "
+        f"Topics (>=80% adherence): {json.dumps(priority_topics[:6])}.\n"
+        "Include:\n"
+        "- 6 Section A MCQs (mix of Aptitude, CS Fundamentals, Code Output Prediction), each with 4 concise options, correct_index (0-3), short explanation.\n"
+        "- 2 Section B problems (1 CODING + 1 DEBUGGING 'Fix the Bug' with broken starter_code), each reading stdin and printing stdout, with 2 visible + 2 hidden test_cases.\n"
+        'Return strict JSON: {"mcqs":[{"id":"q1","category":"Output Prediction|CS Core|Aptitude","topic":"str","question":"str","options":["A","B","C","D"],"correct_index":0,"explanation":"str"}],'
+        '"coding_problems":[{"id":"p1","problem_type":"CODING|DEBUGGING","problem_title":"str","problem_statement":"str","constraints":["str"],'
+        '"examples":[{"input":"str","output":"str"}],"starter_code":{"python":"str","cpp":"str","java":"str"},'
+        '"test_cases":[{"input":"str","expected_output":"str","is_hidden":false}]}]}'
+    )
+
+    data, usage = await _generate_json_with_usage(
+        prompt,
+        max_output_tokens=1200,
+        tier="standard",
+        temperature=0.25,
+    )
+    if (
+        isinstance(data, dict)
+        and isinstance(data.get("mcqs"), list)
+        and len(data["mcqs"]) >= 3
+        and isinstance(data.get("coding_problems"), list)
+        and len(data["coding_problems"]) >= 1
+    ):
+        return data, usage
+
+    return _default_oa_exam(company_name, academic_year, priority_topics), usage
+
+
+def _default_oa_exam(
+    company_name: str,
+    academic_year: str,
+    priority_topics: list[str],
+) -> dict[str, Any]:
+    """Deterministic campus-calibrated OA exam fallback (6 MCQs + 1 Coding + 1 Debugging)."""
+    focus = priority_topics[0] if priority_topics else "Data Structures & Algorithms"
+    coding_prob = _default_coding_problem(company_name, [], academic_year, priority_topics)
+    coding_prob["id"] = "p1"
+    coding_prob["problem_type"] = "CODING"
+
+    debug_prob = {
+        "id": "p2",
+        "problem_type": "DEBUGGING",
+        "problem_title": f"Fix the Bug: Balanced Window Maximum ({focus})",
+        "problem_statement": (
+            f"For the {company_name} ({academic_year}) debugging check, the starter code intends to read N followed by N integers "
+            "and print the maximum element in the array (handling negative numbers properly). "
+            "Fix the initialization bug in the starter code so all edge cases pass."
+        ),
+        "constraints": ["1 <= N <= 10^5", "-10^9 <= nums[i] <= 10^9", "Target Time: O(N)"],
+        "examples": [
+            {"input": "4\n3 7 2 5", "output": "7"},
+            {"input": "3\n-5 -2 -9", "output": "-2"},
+        ],
+        "starter_code": {
+            "python": (
+                "import sys\n\n"
+                "def solve():\n"
+                "    data = sys.stdin.read().split()\n"
+                "    if not data: return\n"
+                "    n = int(data[0])\n"
+                "    nums = list(map(int, data[1:1+n]))\n"
+                "    # BUG: Fails when all numbers are negative!\n"
+                "    best = 0\n"
+                "    for x in nums:\n"
+                "        if x > best:\n"
+                "            best = x\n"
+                "    print(best)\n\n"
+                "if __name__ == '__main__':\n"
+                "    solve()\n"
+            ),
+            "cpp": (
+                "#include <iostream>\n#include <vector>\nusing namespace std;\n"
+                "int main() {\n"
+                "    int n; if (!(cin >> n)) return 0;\n"
+                "    vector<long long> nums(n); for (int i=0;i<n;++i) cin >> nums[i];\n"
+                "    long long best = 0; // BUG: fails for all-negative arrays\n"
+                "    for (long long x : nums) if (x > best) best = x;\n"
+                "    cout << best << endl;\n"
+                "    return 0;\n"
+                "}\n"
+            ),
+            "java": (
+                "import java.util.*;\npublic class Main {\n"
+                "    public static void main(String[] args) {\n"
+                "        Scanner sc = new Scanner(System.in);\n"
+                "        if (!sc.hasNextInt()) return;\n"
+                "        int n = sc.nextInt();\n"
+                "        long best = 0; // BUG: fails for all-negative arrays\n"
+                "        for (int i=0;i<n;i++) { long x = sc.nextLong(); if (x > best) best = x; }\n"
+                "        System.out.println(best);\n"
+                "    }\n}\n"
+            ),
+        },
+        "test_cases": [
+            {"input": "4\n3 7 2 5", "expected_output": "7", "is_hidden": False},
+            {"input": "3\n-5 -2 -9", "expected_output": "-2", "is_hidden": False},
+            {"input": "1\n-1000000000", "expected_output": "-1000000000", "is_hidden": True},
+            {"input": "5\n0 -1 -2 -3 -4", "expected_output": "0", "is_hidden": True},
+        ],
+    }
+
+    mcqs = [
+        {
+            "id": "q1",
+            "category": "Output Prediction",
+            "topic": focus,
+            "question": "In Python, what is the output of: x = [1, 2, 3]; y = x; y.append(4); print(len(x), x is y)?",
+            "options": ["3 False", "4 True", "4 False", "3 True"],
+            "correct_index": 1,
+            "explanation": "y references the exact same list object as x, so mutating y mutates x.",
+        },
+        {
+            "id": "q2",
+            "category": "CS Core",
+            "topic": "DBMS & Indexing",
+            "question": "Which data structure do relational databases like PostgreSQL primarily use for default B-Tree indexes to support range queries efficiently?",
+            "options": ["Hash Table", "B+ Tree", "Adjacency List", "Trie"],
+            "correct_index": 1,
+            "explanation": "B+ Trees keep sorted keys in linked leaf nodes for fast O(log N) lookups and range scans.",
+        },
+        {
+            "id": "q3",
+            "category": "CS Core",
+            "topic": "Operating Systems",
+            "question": "Which of the following is NOT one of the four Coffman conditions required for a deadlock to occur?",
+            "options": ["Mutual Exclusion", "Hold and Wait", "Preemption", "Circular Wait"],
+            "correct_index": 2,
+            "explanation": "Deadlock requires NO Preemption (resources cannot be forcibly taken away).",
+        },
+        {
+            "id": "q4",
+            "category": "Output Prediction",
+            "topic": "Data Structures",
+            "question": "What is the worst-case time complexity of searching for a key in a balanced Binary Search Tree (AVL/Red-Black) with N nodes?",
+            "options": ["O(1)", "O(log N)", "O(N)", "O(N log N)"],
+            "correct_index": 1,
+            "explanation": "Self-balancing BSTs maintain O(log N) height in the worst case.",
+        },
+        {
+            "id": "q5",
+            "category": "CS Core",
+            "topic": "Computer Networks",
+            "question": "Which step completes the TCP 3-way handshake before application data is reliably exchanged?",
+            "options": ["SYN from client", "SYN-ACK from server", "ACK from client", "FIN-ACK from server"],
+            "correct_index": 2,
+            "explanation": "TCP 3-way handshake proceeds as SYN -> SYN-ACK -> ACK.",
+        },
+        {
+            "id": "q6",
+            "category": "Aptitude",
+            "topic": "Quantitative Reasoning",
+            "question": "A microservice handles 120 requests/sec. After an optimization reduces latency by 25%, how many requests/sec can each worker process assuming full CPU saturation?",
+            "options": ["145 req/s", "150 req/s", "160 req/s", "180 req/s"],
+            "correct_index": 2,
+            "explanation": "Reducing per-request time to 0.75x increases throughput to 120 / 0.75 = 160 req/s.",
+        },
+    ]
+
+    return {"mcqs": mcqs, "coding_problems": [coding_prob, debug_prob]}

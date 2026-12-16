@@ -17,6 +17,7 @@ from app.schemas import (
     BatchLinkCreateRequest,
     BatchLinkOut,
     CodingSubmissionOut,
+    CompanyProfileCreateRequest,
     CompanyProfileOut,
     CompanyProfileUpdateRequest,
     CurriculumCreateTextRequest,
@@ -45,6 +46,9 @@ def _to_assessment_summary(a: Assessment) -> AssessmentSummaryOut:
         custom_topics_text=a.custom_topics_text,
         custom_company_name=a.custom_company_name,
         evaluation_weights=a.evaluation_weights or {},
+        assessment_mode=a.assessment_mode,
+        negative_marking=a.negative_marking,
+        oa_exam_state_json=a.oa_exam_state_json or {},
         max_violations=a.max_violations,
         integrity_violations_count=a.integrity_violations_count,
         proctoring_events=a.proctoring_events or [],
@@ -76,32 +80,99 @@ async def admin_login(
 
 
 @router.get("/company-profiles", response_model=list[CompanyProfileOut])
+@router.get("/companies", response_model=list[CompanyProfileOut])
 async def list_company_profiles(
     _: Admin = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[CompanyProfileOut]:
-    result = await db.execute(select(CompanyProfile).order_by(CompanyProfile.id))
+    result = await db.execute(select(CompanyProfile).order_by(CompanyProfile.is_preset.asc(), CompanyProfile.id.asc()))
     return [CompanyProfileOut.model_validate(c) for c in result.scalars().all()]
 
 
+@router.post("/company-profiles", response_model=CompanyProfileOut, status_code=status.HTTP_201_CREATED)
+@router.post("/companies", response_model=CompanyProfileOut, status_code=status.HTTP_201_CREATED)
+async def create_company_profile(
+    payload: CompanyProfileCreateRequest,
+    _: Admin = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+) -> CompanyProfileOut:
+    """Create a custom Company Calibration Profile."""
+    existing = (
+        await db.execute(select(CompanyProfile).where(CompanyProfile.name == payload.name.strip()))
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="A company profile with this name already exists.")
+
+    comp = CompanyProfile(
+        name=payload.name.strip(),
+        style_prompt=payload.style_prompt.strip(),
+        custom_notes=payload.custom_notes.strip(),
+        is_preset=False,
+        oa_exam_weight=payload.oa_exam_weight,
+        dsa_weight=payload.dsa_weight,
+        machine_coding_lld_weight=payload.machine_coding_lld_weight,
+        cs_fundamentals_weight=payload.cs_fundamentals_weight,
+        system_design_weight=payload.system_design_weight,
+        debugging_code_review_weight=payload.debugging_code_review_weight,
+        behavioral_weight=payload.behavioral_weight,
+    )
+    db.add(comp)
+    await db.commit()
+    await db.refresh(comp)
+    return CompanyProfileOut.model_validate(comp)
+
+
 @router.put("/company-profiles/{profile_id}", response_model=CompanyProfileOut)
+@router.put("/companies/{profile_id}", response_model=CompanyProfileOut)
 async def update_company_profile_weights(
     profile_id: int,
     payload: CompanyProfileUpdateRequest,
     _: Admin = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> CompanyProfileOut:
-    """Update default percentage weights on a Company Profile."""
+    """Update percentage weights and notes on a Company Profile."""
     comp = await db.get(CompanyProfile, profile_id)
     if comp is None:
         raise HTTPException(status_code=404, detail="Company profile not found.")
+    if payload.name is not None:
+        comp.name = payload.name.strip()
+    if payload.style_prompt is not None:
+        comp.style_prompt = payload.style_prompt.strip()
+    if payload.custom_notes is not None:
+        comp.custom_notes = payload.custom_notes.strip()
+    comp.oa_exam_weight = payload.oa_exam_weight
     comp.dsa_weight = payload.dsa_weight
+    comp.machine_coding_lld_weight = payload.machine_coding_lld_weight
     comp.cs_fundamentals_weight = payload.cs_fundamentals_weight
     comp.system_design_weight = payload.system_design_weight
+    comp.debugging_code_review_weight = payload.debugging_code_review_weight
     comp.behavioral_weight = payload.behavioral_weight
     await db.commit()
     await db.refresh(comp)
     return CompanyProfileOut.model_validate(comp)
+
+
+@router.delete("/company-profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/companies/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_company_profile(
+    profile_id: int,
+    _: Admin = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Delete a company profile if not currently linked to existing assessments/batches."""
+    comp = await db.get(CompanyProfile, profile_id)
+    if comp is None:
+        raise HTTPException(status_code=404, detail="Company profile not found.")
+    linked = (
+        await db.execute(select(Assessment.id).where(Assessment.company_profile_id == profile_id).limit(1))
+    ).scalar_one_or_none()
+    if linked is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot delete a company profile that is referenced by existing assessments.",
+        )
+    await db.delete(comp)
+    await db.commit()
 
 
 @router.get("/curricula", response_model=list[CurriculumOut])
@@ -205,9 +276,12 @@ async def create_assessment(
         payload.evaluation_weights.model_dump()
         if payload.evaluation_weights is not None
         else {
+            "oa_exam": comp.oa_exam_weight,
             "dsa": comp.dsa_weight,
+            "machine_coding_lld": comp.machine_coding_lld_weight,
             "cs_fundamentals": comp.cs_fundamentals_weight,
             "system_design": comp.system_design_weight,
+            "debugging_code_review": comp.debugging_code_review_weight,
             "behavioral": comp.behavioral_weight,
         }
     )
@@ -225,6 +299,8 @@ async def create_assessment(
         custom_topics_text=payload.custom_topics_text.strip(),
         custom_company_name=payload.custom_company_name.strip(),
         evaluation_weights=weights_dict,
+        assessment_mode=payload.assessment_mode,
+        negative_marking=payload.negative_marking,
         max_violations=payload.max_violations,
         status="PENDING",
     )
@@ -326,6 +402,8 @@ def _to_batch_link_out(b: BatchLink) -> BatchLinkOut:
         custom_topics_text=b.custom_topics_text,
         custom_company_name=b.custom_company_name,
         evaluation_weights=b.evaluation_weights or {},
+        assessment_mode=b.assessment_mode,
+        negative_marking=b.negative_marking,
         max_violations=b.max_violations,
         max_uses=b.max_uses,
         used_count=b.used_count,
@@ -352,9 +430,12 @@ async def create_batch_link(
         payload.evaluation_weights.model_dump()
         if payload.evaluation_weights is not None
         else {
+            "oa_exam": comp.oa_exam_weight,
             "dsa": comp.dsa_weight,
+            "machine_coding_lld": comp.machine_coding_lld_weight,
             "cs_fundamentals": comp.cs_fundamentals_weight,
             "system_design": comp.system_design_weight,
+            "debugging_code_review": comp.debugging_code_review_weight,
             "behavioral": comp.behavioral_weight,
         }
     )
@@ -369,6 +450,8 @@ async def create_batch_link(
         custom_topics_text=payload.custom_topics_text.strip(),
         custom_company_name=payload.custom_company_name.strip(),
         evaluation_weights=weights_dict,
+        assessment_mode=payload.assessment_mode,
+        negative_marking=payload.negative_marking,
         max_violations=payload.max_violations,
         max_uses=payload.max_uses,
     )

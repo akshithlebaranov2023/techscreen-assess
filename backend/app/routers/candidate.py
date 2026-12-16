@@ -12,6 +12,7 @@ from app.models import (
     Assessment,
     BatchLink,
     CachedCodingProblem,
+    CachedOAExam,
     CodingSubmission,
     Curriculum,
     FinalReport,
@@ -34,6 +35,12 @@ from app.schemas import (
     CodingProblemSpec,
     CodingSubmissionOut,
     InterviewTurnOut,
+    OACodingProblemOut,
+    OAMCQQuestionOut,
+    OARunProblemRequest,
+    OAStartResponse,
+    OASubmitRequest,
+    OASubmitResponse,
     ProctorEventRequest,
     ProctorEventResponse,
     SampleTestsRunRequest,
@@ -44,6 +51,7 @@ from app.services.gemini_service import (
     evaluate_and_next_turn,
     generate_coding_problem,
     generate_final_report,
+    generate_oa_exam,
     generate_opening_question,
     review_coding_submission,
 )
@@ -270,6 +278,8 @@ async def join_batch_assessment(
         custom_topics_text=batch.custom_topics_text,
         custom_company_name=batch.custom_company_name,
         evaluation_weights=batch.evaluation_weights or {},
+        assessment_mode=batch.assessment_mode,
+        negative_marking=batch.negative_marking,
         max_violations=batch.max_violations,
         status="PENDING",
     )
@@ -299,6 +309,9 @@ async def validate_invite(
         curriculum_title=assessment.curriculum.title,
         duration_minutes=assessment.duration_minutes,
         academic_year=assessment.academic_year,
+        assessment_mode=assessment.assessment_mode,
+        negative_marking=assessment.negative_marking,
+        oa_completed=bool((assessment.oa_exam_state_json or {}).get("oa_submitted", False)),
         max_violations=assessment.max_violations,
         integrity_violations_count=assessment.integrity_violations_count,
         status=assessment.status,
@@ -778,4 +791,324 @@ async def log_proctor_event(
         focus_violations_count=focus_count,
         max_violations=assessment.max_violations,
         should_terminate=focus_count >= assessment.max_violations,
+    )
+
+
+# ==============================================================================
+# ONLINE ASSESSMENT (OA / START EXAM MODE)
+# ==============================================================================
+
+
+async def _get_or_create_oa_exam(
+    assessment: Assessment,
+    db: AsyncSession,
+) -> dict:
+    """Return existing session OA exam, preset DB cache, or generate once (<=1200 tokens)."""
+    state = dict(assessment.oa_exam_state_json or {})
+    if state.get("mcqs") and state.get("coding_problems"):
+        return state
+
+    use_preset_cache = not (assessment.custom_topics_text or "").strip()
+    if use_preset_cache:
+        stmt = select(CachedOAExam).where(
+            CachedOAExam.curriculum_id == assessment.curriculum_id,
+            CachedOAExam.company_profile_id == assessment.company_profile_id,
+            CachedOAExam.academic_year == assessment.academic_year,
+        )
+        cached = (await db.execute(stmt)).scalar_one_or_none()
+        if cached is not None and cached.exam_json:
+            return dict(cached.exam_json)
+
+    exam, usage = await generate_oa_exam(
+        company_name=_effective_company_name(assessment),
+        company_style_prompt=assessment.company_profile.style_prompt,
+        custom_notes=assessment.company_profile.custom_notes,
+        topics=assessment.curriculum.parsed_topics_json or [],
+        academic_year=assessment.academic_year,
+        custom_topics_text=assessment.custom_topics_text,
+    )
+    _record_usage(
+        assessment,
+        input_tokens=usage.get("input_tokens", 0),
+        output_tokens=usage.get("output_tokens", 0),
+    )
+
+    if use_preset_cache:
+        db.add(
+            CachedOAExam(
+                curriculum_id=assessment.curriculum_id,
+                company_profile_id=assessment.company_profile_id,
+                academic_year=assessment.academic_year,
+                exam_json=exam,
+            )
+        )
+    return exam
+
+
+@router.post("/{invite_token}/oa/start", response_model=OAStartResponse)
+async def start_oa_exam(
+    invite_token: str,
+    db: AsyncSession = Depends(get_db),
+) -> OAStartResponse:
+    """Initialize or resume a timed OA Exam session (single Gemini call cached in DB)."""
+    assessment = await _load_assessment_by_token(invite_token, db)
+    if assessment.status == "COMPLETED":
+        raise HTTPException(status_code=409, detail="This assessment has already been submitted.")
+
+    if assessment.status == "PENDING":
+        assessment.status = "IN_PROGRESS"
+    if assessment.started_at is None:
+        assessment.started_at = datetime.now(timezone.utc)
+
+    exam_data = await _get_or_create_oa_exam(assessment, db)
+    state = dict(assessment.oa_exam_state_json or {})
+    if not state.get("mcqs"):
+        state["mcqs"] = exam_data.get("mcqs", [])
+        state["coding_problems"] = exam_data.get("coding_problems", [])
+        state["oa_submitted"] = False
+        assessment.oa_exam_state_json = state
+
+    await db.commit()
+
+    mcqs_out = [
+        OAMCQQuestionOut(
+            id=str(q.get("id", f"q{idx+1}")),
+            category=str(q.get("category", "CS Core")),
+            topic=str(q.get("topic", "General")),
+            question=str(q.get("question", "")),
+            options=[str(o) for o in (q.get("options") or [])[:4]],
+        )
+        for idx, q in enumerate(state.get("mcqs") or [])
+    ]
+    coding_out = [
+        OACodingProblemOut(
+            id=str(p.get("id", f"p{idx+1}")),
+            problem_type="DEBUGGING" if p.get("problem_type") == "DEBUGGING" else "CODING",
+            problem_title=str(p.get("problem_title", f"Problem {idx+1}")),
+            problem_statement=str(p.get("problem_statement", "")),
+            constraints=[str(c) for c in (p.get("constraints") or [])],
+            examples=p.get("examples") or [],
+            starter_code=p.get("starter_code") or {},
+            test_cases=[
+                tc for tc in (p.get("test_cases") or []) if not tc.get("is_hidden", False)
+            ],
+        )
+        for idx, p in enumerate(state.get("coding_problems") or [])
+    ]
+
+    return OAStartResponse(
+        status=assessment.status,
+        assessment_mode=assessment.assessment_mode,
+        started_at=assessment.started_at,
+        duration_minutes=assessment.duration_minutes,
+        negative_marking=assessment.negative_marking,
+        mcqs=mcqs_out,
+        coding_problems=coding_out,
+    )
+
+
+@router.post("/{invite_token}/oa/run", response_model=SampleTestsRunResponse)
+async def run_oa_sample_tests(
+    invite_token: str,
+    payload: OARunProblemRequest,
+    db: AsyncSession = Depends(get_db),
+) -> SampleTestsRunResponse:
+    """Run visible sample test cases for one OA problem in a single bundled execution call."""
+    assessment = await _load_assessment_by_token(invite_token, db)
+    if assessment.status == "COMPLETED":
+        raise HTTPException(status_code=409, detail="Assessment already completed.")
+
+    problems = (assessment.oa_exam_state_json or {}).get("coding_problems") or []
+    problem = next((p for p in problems if str(p.get("id")) == payload.problem_id), None)
+    if problem is None:
+        raise HTTPException(status_code=404, detail="Exam problem not found.")
+
+    sample_cases = [tc for tc in (problem.get("test_cases") or []) if not tc.get("is_hidden", False)]
+    if not sample_cases:
+        sample_cases = (problem.get("test_cases") or [])[:2]
+
+    passed_count, total_count, test_results, execution_output = await grade_test_cases(
+        language=payload.language,
+        source_code=payload.source_code,
+        test_cases=sample_cases,
+    )
+    _record_usage(assessment, compiler_runs=1)
+    await db.commit()
+
+    return SampleTestsRunResponse(
+        passed_count=passed_count,
+        total_count=total_count,
+        test_results=test_results,
+        execution_output=execution_output,
+        runner_mode="bundled_single_call",
+    )
+
+
+@router.post("/{invite_token}/oa/submit", response_model=OASubmitResponse)
+async def submit_oa_exam(
+    invite_token: str,
+    payload: OASubmitRequest,
+    db: AsyncSession = Depends(get_db),
+) -> OASubmitResponse:
+    """Grade OA MCQs deterministically (0 tokens) + code problems, then finalize or unlock Live Interview."""
+    assessment = await _load_assessment_by_token(invite_token, db)
+    if assessment.status == "COMPLETED":
+        raise HTTPException(status_code=409, detail="Assessment already completed.")
+
+    state = dict(assessment.oa_exam_state_json or {})
+    mcqs = list(state.get("mcqs") or [])
+    problems = list(state.get("coding_problems") or [])
+
+    raw_mcq_score = 0.0
+    correct_count = 0
+    weak_topic_counts: dict[str, int] = {}
+    strong_topic_counts: dict[str, int] = {}
+    mcq_breakdown = []
+
+    for q in mcqs:
+        qid = str(q.get("id", ""))
+        topic = str(q.get("topic", "CS Core"))
+        correct_idx = int(q.get("correct_index", 0))
+        chosen = payload.mcq_answers.get(qid)
+        is_correct = chosen is not None and int(chosen) == correct_idx
+
+        if chosen is None:
+            weak_topic_counts[topic] = weak_topic_counts.get(topic, 0) + 1
+        elif is_correct:
+            raw_mcq_score += 1.0
+            correct_count += 1
+            strong_topic_counts[topic] = strong_topic_counts.get(topic, 0) + 1
+        else:
+            if assessment.negative_marking:
+                raw_mcq_score -= 0.25
+            weak_topic_counts[topic] = weak_topic_counts.get(topic, 0) + 1
+
+        mcq_breakdown.append(
+            {
+                "id": qid,
+                "topic": topic,
+                "category": q.get("category", "CS Core"),
+                "question": q.get("question", ""),
+                "chosen_index": chosen,
+                "correct_index": correct_idx,
+                "is_correct": is_correct,
+                "explanation": q.get("explanation", ""),
+            }
+        )
+
+    mcq_max = float(max(1, len(mcqs)))
+    mcq_pct = round(max(0.0, (raw_mcq_score / mcq_max) * 100.0), 1)
+    mcq_accuracy = round((correct_count / mcq_max) * 100.0, 1)
+
+    coding_pcts: list[float] = []
+    sol_map = {s.problem_id: s for s in payload.coding_solutions}
+
+    for p in problems:
+        pid = str(p.get("id", ""))
+        sol = sol_map.get(pid)
+        test_cases = p.get("test_cases") or []
+        if sol and sol.source_code.strip():
+            passed, total, _, exec_out = await grade_test_cases(
+                language=sol.language,
+                source_code=sol.source_code,
+                test_cases=test_cases,
+            )
+            _record_usage(assessment, compiler_runs=1)
+            pct = (passed / max(1, total)) * 100.0
+            coding_pcts.append(pct)
+            db.add(
+                CodingSubmission(
+                    assessment_id=assessment.id,
+                    problem_title=str(p.get("problem_title", pid)),
+                    problem_statement=str(p.get("problem_statement", "")),
+                    test_cases_json=test_cases,
+                    language=sol.language,
+                    source_code=sol.source_code,
+                    passed_count=passed,
+                    total_count=total,
+                    execution_output=exec_out,
+                    ai_code_review=f"OA Section B ({p.get('problem_type', 'CODING')}): Passed {passed}/{total} test cases.",
+                )
+            )
+        else:
+            coding_pcts.append(0.0)
+
+    coding_score = round(sum(coding_pcts) / len(coding_pcts), 1) if coding_pcts else 0.0
+    overall_oa_score = round(0.4 * mcq_pct + 0.6 * coding_score, 1)
+    oa_cutoff_passed = overall_oa_score >= 40.0
+
+    state["candidate_mcq_answers"] = payload.mcq_answers
+    state["marked_for_review"] = payload.marked_for_review
+    state["mcq_breakdown"] = mcq_breakdown
+    state["mcq_score"] = round(raw_mcq_score, 2)
+    state["mcq_max_score"] = mcq_max
+    state["mcq_accuracy"] = mcq_accuracy
+    state["coding_score"] = coding_score
+    state["overall_oa_score"] = overall_oa_score
+    state["oa_cutoff_passed"] = oa_cutoff_passed
+    state["oa_submitted"] = True
+    assessment.oa_exam_state_json = state
+
+    if assessment.assessment_mode == "OA_EXAM":
+        assessment.status = "COMPLETED"
+        assessment.completed_at = datetime.now(timezone.utc)
+
+        strong_list = [
+            {"topic": t, "score": 85, "evidence": f"Answered {cnt} OA question(s) correctly."}
+            for t, cnt in strong_topic_counts.items()
+        ][:4]
+        weak_list = [
+            {"topic": t, "score": 45, "gap": f"Missed {cnt} OA question(s) on {t}."}
+            for t, cnt in weak_topic_counts.items()
+        ][:4]
+
+        summary = (
+            f"{assessment.candidate_name} completed the timed Online Assessment for {_effective_company_name(assessment)}. "
+            f"Section A MCQ Accuracy: {mcq_accuracy}% ({correct_count}/{len(mcqs)}); "
+            f"Section B Coding & Debugging: {coding_score}%; Composite OA Score: {overall_oa_score}/100."
+        )
+        recs = [
+            "Review missed MCQ concepts and code output-prediction edge cases.",
+            "Validate negative/empty boundary cases before finalizing coding submissions.",
+            "Practice timed problem decomposition across Section B coding and debugging tasks.",
+        ]
+
+        if assessment.final_report is None:
+            db.add(
+                FinalReport(
+                    assessment_id=assessment.id,
+                    readiness_score=overall_oa_score,
+                    technical_score=mcq_pct,
+                    coding_score=coding_score,
+                    communication_score=mcq_accuracy,
+                    strong_topics_json=strong_list,
+                    weak_topics_json=weak_list,
+                    executive_summary=summary,
+                    recommendations_json=recs,
+                )
+            )
+        await db.commit()
+        return OASubmitResponse(
+            status="COMPLETED",
+            mcq_score=round(raw_mcq_score, 2),
+            mcq_max_score=mcq_max,
+            mcq_accuracy=mcq_accuracy,
+            coding_score=coding_score,
+            overall_oa_score=overall_oa_score,
+            oa_cutoff_passed=oa_cutoff_passed,
+            next_route=f"/assess/{invite_token}/complete",
+            summary_message="Thank you. Your Online Assessment has been recorded and forwarded to the hiring panel.",
+        )
+
+    await db.commit()
+    return OASubmitResponse(
+        status="OA_COMPLETED_UNLOCK_INTERVIEW",
+        mcq_score=round(raw_mcq_score, 2),
+        mcq_max_score=mcq_max,
+        mcq_accuracy=mcq_accuracy,
+        coding_score=coding_score,
+        overall_oa_score=overall_oa_score,
+        oa_cutoff_passed=oa_cutoff_passed,
+        next_route=f"/assess/{invite_token}/live",
+        summary_message="Online Assessment section recorded. Proceeding to your Live Technical Panel.",
     )

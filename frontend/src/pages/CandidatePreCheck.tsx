@@ -125,7 +125,10 @@ export const CandidatePreCheck: React.FC = () => {
     if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
       audioCtxRef.current.close().catch(() => {});
     }
-    navigate(`/assess/${inviteToken}/live`);
+    const goToExam =
+      info?.assessment_mode === "OA_EXAM" ||
+      (info?.assessment_mode === "FULL_LOOP" && !info?.oa_completed);
+    navigate(goToExam ? `/assess/${inviteToken}/exam` : `/assess/${inviteToken}/live`);
   };
 
   if (loading) {

@@ -149,6 +149,66 @@ async def _ensure_assessment_columns(conn) -> None:
                 "ADD COLUMN IF NOT EXISTS evaluation_weights JSONB NOT NULL DEFAULT '{}'::jsonb"
             )
         )
+        await conn.execute(
+            text(
+                "ALTER TABLE company_profiles "
+                "ADD COLUMN IF NOT EXISTS custom_notes TEXT NOT NULL DEFAULT ''"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE company_profiles "
+                "ADD COLUMN IF NOT EXISTS is_preset BOOLEAN NOT NULL DEFAULT TRUE"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE company_profiles "
+                "ADD COLUMN IF NOT EXISTS oa_exam_weight INTEGER NOT NULL DEFAULT 0"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE company_profiles "
+                "ADD COLUMN IF NOT EXISTS machine_coding_lld_weight INTEGER NOT NULL DEFAULT 0"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE company_profiles "
+                "ADD COLUMN IF NOT EXISTS debugging_code_review_weight INTEGER NOT NULL DEFAULT 0"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE assessments "
+                "ADD COLUMN IF NOT EXISTS assessment_mode VARCHAR(32) NOT NULL DEFAULT 'LIVE_INTERVIEW'"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE assessments "
+                "ADD COLUMN IF NOT EXISTS negative_marking BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE assessments "
+                "ADD COLUMN IF NOT EXISTS oa_exam_state_json JSONB NOT NULL DEFAULT '{}'::jsonb"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE batch_links "
+                "ADD COLUMN IF NOT EXISTS assessment_mode VARCHAR(32) NOT NULL DEFAULT 'LIVE_INTERVIEW'"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE batch_links "
+                "ADD COLUMN IF NOT EXISTS negative_marking BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        )
     else:
         res = await conn.execute(text("PRAGMA table_info(assessments)"))
         cols = {row[1] for row in res.fetchall()}
@@ -216,4 +276,46 @@ async def _ensure_assessment_columns(conn) -> None:
         if "evaluation_weights" not in cols_b:
             await conn.execute(
                 text("ALTER TABLE batch_links ADD COLUMN evaluation_weights TEXT NOT NULL DEFAULT '{}'")
+            )
+        if "assessment_mode" not in cols:
+            await conn.execute(
+                text("ALTER TABLE assessments ADD COLUMN assessment_mode VARCHAR(32) NOT NULL DEFAULT 'LIVE_INTERVIEW'")
+            )
+        if "negative_marking" not in cols:
+            await conn.execute(
+                text("ALTER TABLE assessments ADD COLUMN negative_marking BOOLEAN NOT NULL DEFAULT 0")
+            )
+        if "oa_exam_state_json" not in cols:
+            await conn.execute(
+                text("ALTER TABLE assessments ADD COLUMN oa_exam_state_json TEXT NOT NULL DEFAULT '{}'")
+            )
+        if "assessment_mode" not in cols_b:
+            await conn.execute(
+                text("ALTER TABLE batch_links ADD COLUMN assessment_mode VARCHAR(32) NOT NULL DEFAULT 'LIVE_INTERVIEW'")
+            )
+        if "negative_marking" not in cols_b:
+            await conn.execute(
+                text("ALTER TABLE batch_links ADD COLUMN negative_marking BOOLEAN NOT NULL DEFAULT 0")
+            )
+        res_c = await conn.execute(text("PRAGMA table_info(company_profiles)"))
+        cols_c = {row[1] for row in res_c.fetchall()}
+        if "custom_notes" not in cols_c:
+            await conn.execute(
+                text("ALTER TABLE company_profiles ADD COLUMN custom_notes TEXT NOT NULL DEFAULT ''")
+            )
+        if "is_preset" not in cols_c:
+            await conn.execute(
+                text("ALTER TABLE company_profiles ADD COLUMN is_preset BOOLEAN NOT NULL DEFAULT 1")
+            )
+        if "oa_exam_weight" not in cols_c:
+            await conn.execute(
+                text("ALTER TABLE company_profiles ADD COLUMN oa_exam_weight INTEGER NOT NULL DEFAULT 0")
+            )
+        if "machine_coding_lld_weight" not in cols_c:
+            await conn.execute(
+                text("ALTER TABLE company_profiles ADD COLUMN machine_coding_lld_weight INTEGER NOT NULL DEFAULT 0")
+            )
+        if "debugging_code_review_weight" not in cols_c:
+            await conn.execute(
+                text("ALTER TABLE company_profiles ADD COLUMN debugging_code_review_weight INTEGER NOT NULL DEFAULT 0")
             )

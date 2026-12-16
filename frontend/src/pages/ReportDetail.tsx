@@ -276,6 +276,60 @@ export const ReportDetail: React.FC = () => {
         </div>
       )}
 
+      {/* OA Exam Section A Breakdown (when OA_EXAM or FULL_LOOP was taken) */}
+      {assessment.oa_exam_state_json?.oa_submitted && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3 print-break-inside-avoid">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Online Assessment (OA) Breakdown
+            </h3>
+            <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+              <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
+                MCQ: {assessment.oa_exam_state_json.mcq_score} /{" "}
+                {assessment.oa_exam_state_json.mcq_max_score} (
+                {assessment.oa_exam_state_json.mcq_accuracy}%)
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200 font-semibold">
+                OA Coding: {assessment.oa_exam_state_json.coding_score}%
+              </span>
+              <span
+                className={`px-2.5 py-0.5 rounded-full border font-semibold ${
+                  assessment.oa_exam_state_json.oa_cutoff_passed
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : "bg-amber-50 text-amber-700 border-amber-200"
+                }`}
+              >
+                OA Overall: {assessment.oa_exam_state_json.overall_oa_score}/100
+              </span>
+            </div>
+          </div>
+
+          {Array.isArray(assessment.oa_exam_state_json.mcq_breakdown) && (
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+              {assessment.oa_exam_state_json.mcq_breakdown.map((q, idx) => (
+                <div key={q.id} className="px-4 py-2.5 text-xs flex flex-col gap-1 bg-white">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-800">
+                      Q{idx + 1} [{q.category} • {q.topic}]: {q.question}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded font-semibold shrink-0 ${
+                        q.is_correct
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-red-50 text-red-700"
+                      }`}
+                    >
+                      {q.is_correct ? "Correct" : q.chosen_index === null ? "Skipped" : "Incorrect"}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-500">{q.explanation}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Assessment Integrity & Proctoring Scorecard */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3 print-break-inside-avoid">
         <div className="flex flex-wrap items-center justify-between gap-2">

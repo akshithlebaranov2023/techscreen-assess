@@ -14,9 +14,14 @@ CREATE TABLE IF NOT EXISTS company_profiles (
     id SERIAL PRIMARY KEY,
     name VARCHAR(120) NOT NULL UNIQUE,
     style_prompt TEXT NOT NULL,
+    custom_notes TEXT NOT NULL DEFAULT '',
+    is_preset BOOLEAN NOT NULL DEFAULT TRUE,
+    oa_exam_weight INTEGER NOT NULL DEFAULT 0,
     dsa_weight INTEGER NOT NULL DEFAULT 40,
+    machine_coding_lld_weight INTEGER NOT NULL DEFAULT 0,
     cs_fundamentals_weight INTEGER NOT NULL DEFAULT 25,
     system_design_weight INTEGER NOT NULL DEFAULT 20,
+    debugging_code_review_weight INTEGER NOT NULL DEFAULT 0,
     behavioral_weight INTEGER NOT NULL DEFAULT 15
 );
 
@@ -41,6 +46,9 @@ CREATE TABLE IF NOT EXISTS batch_links (
     custom_topics_text TEXT NOT NULL DEFAULT '',
     custom_company_name VARCHAR(120) NOT NULL DEFAULT '',
     evaluation_weights JSONB NOT NULL DEFAULT '{}'::jsonb,
+    assessment_mode VARCHAR(32) NOT NULL DEFAULT 'LIVE_INTERVIEW',
+    negative_marking BOOLEAN NOT NULL DEFAULT FALSE,
+    oa_exam_state_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     max_violations INTEGER NOT NULL DEFAULT 3,
     max_uses INTEGER NOT NULL DEFAULT 20,
     used_count INTEGER NOT NULL DEFAULT 0,
@@ -69,6 +77,9 @@ CREATE TABLE IF NOT EXISTS assessments (
     custom_topics_text TEXT NOT NULL DEFAULT '',
     custom_company_name VARCHAR(120) NOT NULL DEFAULT '',
     evaluation_weights JSONB NOT NULL DEFAULT '{}'::jsonb,
+    assessment_mode VARCHAR(32) NOT NULL DEFAULT 'LIVE_INTERVIEW',
+    negative_marking BOOLEAN NOT NULL DEFAULT FALSE,
+    oa_exam_state_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     max_violations INTEGER NOT NULL DEFAULT 3,
     integrity_violations_count INTEGER NOT NULL DEFAULT 0,
     proctoring_events JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -131,4 +142,14 @@ CREATE TABLE IF NOT EXISTS cached_coding_problems (
     problem_json JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (curriculum_id, company_profile_id)
+);
+
+CREATE TABLE IF NOT EXISTS cached_oa_exams (
+    id SERIAL PRIMARY KEY,
+    curriculum_id INTEGER NOT NULL REFERENCES curricula(id) ON DELETE CASCADE,
+    company_profile_id INTEGER NOT NULL REFERENCES company_profiles(id) ON DELETE CASCADE,
+    academic_year VARCHAR(32) NOT NULL DEFAULT '4th Year',
+    exam_json JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (curriculum_id, company_profile_id, academic_year)
 );

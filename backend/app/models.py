@@ -38,9 +38,14 @@ class CompanyProfile(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
     style_prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    custom_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    is_preset: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    oa_exam_weight: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     dsa_weight: Mapped[int] = mapped_column(Integer, default=40, nullable=False)
+    machine_coding_lld_weight: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     cs_fundamentals_weight: Mapped[int] = mapped_column(Integer, default=25, nullable=False)
     system_design_weight: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
+    debugging_code_review_weight: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     behavioral_weight: Mapped[int] = mapped_column(Integer, default=15, nullable=False)
 
     assessments: Mapped[list["Assessment"]] = relationship(back_populates="company_profile")
@@ -83,6 +88,9 @@ class BatchLink(Base):
     custom_topics_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     custom_company_name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     evaluation_weights: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    assessment_mode: Mapped[str] = mapped_column(String(32), default="LIVE_INTERVIEW", nullable=False)
+    negative_marking: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    oa_exam_state_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     max_violations: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
     max_uses: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
     used_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -131,6 +139,9 @@ class Assessment(Base):
     custom_topics_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     custom_company_name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     evaluation_weights: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    assessment_mode: Mapped[str] = mapped_column(String(32), default="LIVE_INTERVIEW", nullable=False)
+    negative_marking: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    oa_exam_state_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     max_violations: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
     integrity_violations_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     proctoring_events: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
@@ -229,4 +240,29 @@ class CachedCodingProblem(Base):
         nullable=False,
     )
     problem_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class CachedOAExam(Base):
+    __tablename__ = "cached_oa_exams"
+    __table_args__ = (
+        UniqueConstraint(
+            "curriculum_id",
+            "company_profile_id",
+            "academic_year",
+            name="uq_cached_oa_curr_comp_yr",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    curriculum_id: Mapped[int] = mapped_column(
+        ForeignKey("curricula.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    company_profile_id: Mapped[int] = mapped_column(
+        ForeignKey("company_profiles.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    academic_year: Mapped[str] = mapped_column(String(32), default="4th Year", nullable=False)
+    exam_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
