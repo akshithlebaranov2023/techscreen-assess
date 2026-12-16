@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,7 +29,7 @@ async def execute_code(
     stdin_data: str = "",
     timeout_seconds: int = 8,
 ) -> dict[str, Any]:
-    """Execute source code via OnlineCompiler.io or safe local Python fallback."""
+    """Execute source code via OnlineCompiler.io, local compilers, or zero-key Judge0 CE/Wandbox fallback."""
     lang = language.lower().strip()
     if lang not in LANGUAGE_MAP:
         return {
@@ -41,7 +42,7 @@ async def execute_code(
 
     settings = get_settings()
     if settings.ONLINECOMPILER_API_KEY.strip():
-        return await _run_online_compiler(
+        remote = await _run_online_compiler(
             api_url=settings.ONLINECOMPILER_API_URL,
             api_key=settings.ONLINECOMPILER_API_KEY.strip(),
             language=lang,
@@ -49,15 +50,35 @@ async def execute_code(
             stdin_data=stdin_data,
             timeout_seconds=timeout_seconds,
         )
+        if remote.get("runner_mode") != "onlinecompiler_error":
+            return remote
 
     if lang == "python":
         return await _run_local_python(source_code, stdin_data, timeout_seconds)
 
+    if lang == "java":
+        local_java = await _run_local_java(source_code, stdin_data, timeout_seconds)
+        if local_java is not None:
+            return local_java
+
+    if lang == "cpp":
+        local_cpp = await _run_local_cpp(source_code, stdin_data, timeout_seconds)
+        if local_cpp is not None:
+            return local_cpp
+
+    judge0_res = await _run_judge0_ce(lang, source_code, stdin_data, timeout_seconds)
+    if judge0_res is not None:
+        return judge0_res
+
+    wandbox_res = await _run_wandbox(lang, source_code, stdin_data, timeout_seconds)
+    if wandbox_res is not None:
+        return wandbox_res
+
     return {
         "stdout": "",
         "stderr": (
-            f"Remote compiler key (ONLINECOMPILER_API_KEY) is not configured for {lang.upper()}. "
-            "Add ONLINECOMPILER_API_KEY to .env for C++/Java execution, or switch to Python for local sandbox execution."
+            f"No compiler backend available for {lang.upper()}. "
+            "Configure ONLINECOMPILER_API_KEY in .env or install a local compiler."
         ),
         "exit_code": 1,
         "execution_time_ms": 0,
@@ -196,6 +217,266 @@ async def _run_local_python(
                 pass
 
     return await asyncio.to_thread(_exec_sync)
+
+
+def _safe_subprocess_env() -> dict[str, str]:
+    safe_env = {"PATH": os.environ.get("PATH", "")}
+    for key in ("SYSTEMROOT", "SYSTEMDRIVE", "TEMP", "TMP", "JAVA_HOME"):
+        if os.environ.get(key):
+            safe_env[key] = os.environ[key]
+    return safe_env
+
+
+async def _run_local_java(
+    source_code: str,
+    stdin_data: str,
+    timeout_seconds: int,
+) -> dict[str, Any] | None:
+    """Compile and run Java locally using system JDK if javac and java are available."""
+    javac_bin = shutil.which("javac")
+    java_bin = shutil.which("java")
+    if not javac_bin or not java_bin:
+        return None
+
+    def _exec_sync() -> dict[str, Any]:
+        started = time.perf_counter()
+        match = re.search(r"public\s+class\s+([A-Za-z_][A-Za-z0-9_]*)", source_code)
+        class_name = match.group(1) if match else "Main"
+        safe_env = _safe_subprocess_env()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            java_file = os.path.join(tmpdir, f"{class_name}.java")
+            with open(java_file, "w", encoding="utf-8") as fh:
+                fh.write(source_code)
+
+            try:
+                comp = subprocess.run(
+                    [javac_bin, "-encoding", "UTF-8", java_file],
+                    cwd=tmpdir,
+                    capture_output=True,
+                    text=True,
+                    timeout=max(12, timeout_seconds + 6),
+                    env=safe_env,
+                )
+            except subprocess.TimeoutExpired:
+                return {
+                    "stdout": "",
+                    "stderr": "Compilation timed out",
+                    "exit_code": 124,
+                    "execution_time_ms": int((time.perf_counter() - started) * 1000),
+                    "runner_mode": "local_java_sandbox",
+                }
+
+            if comp.returncode != 0:
+                return {
+                    "stdout": "",
+                    "stderr": (comp.stderr or comp.stdout or "Java compilation failed").rstrip("\r\n"),
+                    "exit_code": comp.returncode,
+                    "execution_time_ms": int((time.perf_counter() - started) * 1000),
+                    "runner_mode": "local_java_sandbox",
+                }
+
+            try:
+                run = subprocess.run(
+                    [java_bin, "-cp", tmpdir, class_name],
+                    cwd=tmpdir,
+                    input=stdin_data,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_seconds,
+                    env=safe_env,
+                )
+                return {
+                    "stdout": (run.stdout or "").rstrip("\r\n"),
+                    "stderr": (run.stderr or "").rstrip("\r\n"),
+                    "exit_code": run.returncode,
+                    "execution_time_ms": int((time.perf_counter() - started) * 1000),
+                    "runner_mode": "local_java_sandbox",
+                }
+            except subprocess.TimeoutExpired:
+                return {
+                    "stdout": "",
+                    "stderr": f"Time Limit Exceeded ({timeout_seconds}s)",
+                    "exit_code": 124,
+                    "execution_time_ms": int((time.perf_counter() - started) * 1000),
+                    "runner_mode": "local_java_sandbox",
+                }
+
+    return await asyncio.to_thread(_exec_sync)
+
+
+async def _run_local_cpp(
+    source_code: str,
+    stdin_data: str,
+    timeout_seconds: int,
+) -> dict[str, Any] | None:
+    """Compile and run C++17 locally if g++ or clang++ is installed."""
+    compiler_bin = shutil.which("g++") or shutil.which("clang++")
+    if not compiler_bin:
+        return None
+
+    def _exec_sync() -> dict[str, Any]:
+        started = time.perf_counter()
+        safe_env = _safe_subprocess_env()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cpp_file = os.path.join(tmpdir, "main.cpp")
+            out_bin = os.path.join(tmpdir, "main.exe" if os.name == "nt" else "main")
+            with open(cpp_file, "w", encoding="utf-8") as fh:
+                fh.write(source_code)
+
+            try:
+                comp = subprocess.run(
+                    [compiler_bin, "-std=c++17", "-O2", cpp_file, "-o", out_bin],
+                    cwd=tmpdir,
+                    capture_output=True,
+                    text=True,
+                    timeout=max(12, timeout_seconds + 6),
+                    env=safe_env,
+                )
+            except subprocess.TimeoutExpired:
+                return {
+                    "stdout": "",
+                    "stderr": "Compilation timed out",
+                    "exit_code": 124,
+                    "execution_time_ms": int((time.perf_counter() - started) * 1000),
+                    "runner_mode": "local_cpp_sandbox",
+                }
+
+            if comp.returncode != 0:
+                return {
+                    "stdout": "",
+                    "stderr": (comp.stderr or comp.stdout or "C++ compilation failed").rstrip("\r\n"),
+                    "exit_code": comp.returncode,
+                    "execution_time_ms": int((time.perf_counter() - started) * 1000),
+                    "runner_mode": "local_cpp_sandbox",
+                }
+
+            try:
+                run = subprocess.run(
+                    [out_bin],
+                    cwd=tmpdir,
+                    input=stdin_data,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_seconds,
+                    env=safe_env,
+                )
+                return {
+                    "stdout": (run.stdout or "").rstrip("\r\n"),
+                    "stderr": (run.stderr or "").rstrip("\r\n"),
+                    "exit_code": run.returncode,
+                    "execution_time_ms": int((time.perf_counter() - started) * 1000),
+                    "runner_mode": "local_cpp_sandbox",
+                }
+            except subprocess.TimeoutExpired:
+                return {
+                    "stdout": "",
+                    "stderr": f"Time Limit Exceeded ({timeout_seconds}s)",
+                    "exit_code": 124,
+                    "execution_time_ms": int((time.perf_counter() - started) * 1000),
+                    "runner_mode": "local_cpp_sandbox",
+                }
+
+    return await asyncio.to_thread(_exec_sync)
+
+
+async def _run_judge0_ce(
+    language: str,
+    source_code: str,
+    stdin_data: str,
+    timeout_seconds: int,
+) -> dict[str, Any] | None:
+    """Zero-key public Judge0 CE fallback for remote C++/Java execution."""
+    lang_cfg = LANGUAGE_MAP.get(language)
+    if not lang_cfg:
+        return None
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=timeout_seconds + 12) as client:
+            resp = await client.post(
+                "https://ce.judge0.com/submissions/?base64_encoded=false&wait=true",
+                json={
+                    "language_id": lang_cfg["judge0_id"],
+                    "source_code": source_code,
+                    "stdin": stdin_data,
+                },
+            )
+            if resp.status_code >= 400:
+                return None
+            data = resp.json()
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            status_obj = data.get("status") or {}
+            status_id = int(status_obj.get("id", 0))
+            stdout = (data.get("stdout") or "").rstrip("\r\n")
+            compile_err = (data.get("compile_output") or "").rstrip("\r\n")
+            runtime_err = (data.get("stderr") or data.get("message") or "").rstrip("\r\n")
+            stderr = compile_err or runtime_err
+            if status_id == 3:
+                exit_code = 0
+            else:
+                exit_code = 1
+                if not stderr:
+                    stderr = str(status_obj.get("description") or "Execution failed")
+            return {
+                "stdout": stdout,
+                "stderr": stderr,
+                "exit_code": exit_code,
+                "execution_time_ms": elapsed_ms,
+                "runner_mode": "judge0_ce_public",
+            }
+    except Exception:
+        return None
+
+
+async def _run_wandbox(
+    language: str,
+    source_code: str,
+    stdin_data: str,
+    timeout_seconds: int,
+) -> dict[str, Any] | None:
+    """Secondary zero-key public Wandbox fallback for C++/Java."""
+    compiler_map = {
+        "cpp": "gcc-head",
+        "java": "openjdk-jdk-21+35",
+        "python": "cpython-3.12.7",
+    }
+    compiler = compiler_map.get(language)
+    if not compiler:
+        return None
+    code_to_send = (
+        re.sub(r"\bpublic\s+class\s+", "class ", source_code, count=1)
+        if language == "java"
+        else source_code
+    )
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=timeout_seconds + 12) as client:
+            resp = await client.post(
+                "https://wandbox.org/api/compile.json",
+                json={"compiler": compiler, "code": code_to_send, "stdin": stdin_data},
+            )
+            if resp.status_code >= 400:
+                return None
+            data = resp.json()
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            exit_code = int(data.get("status", 1))
+            stdout = (data.get("program_output") or "").rstrip("\r\n")
+            stderr = (
+                data.get("compiler_error")
+                or data.get("program_error")
+                or data.get("compiler_message")
+                or ""
+            ).rstrip("\r\n")
+            return {
+                "stdout": stdout,
+                "stderr": stderr,
+                "exit_code": exit_code,
+                "execution_time_ms": elapsed_ms,
+                "runner_mode": "wandbox_public",
+            }
+    except Exception:
+        return None
 
 
 def _bundle_python_harness(source_code: str, test_cases: list[dict[str, Any]]) -> str:
