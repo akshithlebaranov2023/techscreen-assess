@@ -50,6 +50,7 @@ def _to_assessment_summary(a: Assessment) -> AssessmentSummaryOut:
         oa_pattern=a.oa_pattern,
         negative_marking=a.negative_marking,
         oa_exam_state_json=a.oa_exam_state_json or {},
+        auto_completed_reason=str((a.session_state_json or {}).get("auto_completed_reason") or ""),
         max_violations=a.max_violations,
         integrity_violations_count=a.integrity_violations_count,
         proctoring_events=a.proctoring_events or [],

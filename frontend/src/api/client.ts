@@ -98,6 +98,7 @@ export interface BatchLink {
   assessment_mode?: "OA_EXAM" | "LIVE_INTERVIEW" | "FULL_LOOP";
   oa_pattern?: "CAMPUS_STANDARD" | "PRODUCT_TECH";
   negative_marking?: boolean;
+  auto_completed_reason?: string;
   oa_exam_state_json?: {
     oa_submitted?: boolean;
     oa_pattern?: "CAMPUS_STANDARD" | "PRODUCT_TECH";
@@ -184,6 +185,7 @@ export interface AssessmentSummary {
   assessment_mode?: "OA_EXAM" | "LIVE_INTERVIEW" | "FULL_LOOP";
   oa_pattern?: "CAMPUS_STANDARD" | "PRODUCT_TECH";
   negative_marking?: boolean;
+  auto_completed_reason?: string;
   oa_exam_state_json?: {
     oa_submitted?: boolean;
     oa_pattern?: "CAMPUS_STANDARD" | "PRODUCT_TECH";
@@ -318,6 +320,7 @@ export interface CandidateStartData {
   current_turn: InterviewTurn;
   coding_problem: CodingProblemSpec | null;
   turns: InterviewTurn[];
+  quota_exhausted?: boolean;
 }
 
 export interface CandidateAnswerData {
@@ -327,6 +330,7 @@ export interface CandidateAnswerData {
   should_conclude: boolean;
   is_local_repeat?: boolean;
   repeat_message?: string | null;
+  quota_exhausted?: boolean;
 }
 
 export interface OAMCQQuestion {
@@ -356,6 +360,7 @@ export interface OAStartData {
   negative_marking: boolean;
   mcqs: OAMCQQuestion[];
   coding_problems: OACodingProblem[];
+  quota_exhausted?: boolean;
 }
 
 export interface OASubmitResult {
@@ -406,4 +411,5 @@ export interface CodeSubmitResult {
     execution_time_ms: number;
   }>;
   next_turn: InterviewTurn | null;
+  quota_exhausted?: boolean;
 }

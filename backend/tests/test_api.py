@@ -873,3 +873,83 @@ async def test_oa_distribution_guard_enforces_quant_and_reasoning():
     # PRODUCT_TECH keeps 100% TECHNICAL
     prod = gemini_service._enforce_oa_distribution(tech_only_payload, "PRODUCT_TECH", fallback)
     assert all(q["category"] == "TECHNICAL" for q in prod["mcqs"])
+
+
+@pytest.mark.asyncio
+async def test_quota_exhausted_auto_completes_deterministically(client: AsyncClient, monkeypatch):
+    from app.services import gemini_service
+
+    settings = get_settings()
+    login_res = await client.post(
+        "/api/admin/login",
+        json={"email": settings.ADMIN_EMAIL, "password": settings.ADMIN_PASSWORD},
+    )
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+    companies = (await client.get("/api/admin/companies", headers=headers)).json()
+    curricula = (await client.get("/api/admin/curricula", headers=headers)).json()
+
+    create_res = await client.post(
+        "/api/admin/assessments",
+        headers=headers,
+        json={
+            "candidate_name": "Kiran Rao",
+            "curriculum_id": curricula[0]["id"],
+            "company_profile_id": companies[0]["id"],
+            "duration_minutes": 45,
+        },
+    )
+    assert create_res.status_code == 201
+    assessment = create_res.json()
+    token = assessment["invite_token"]
+
+    start_res = await client.post(f"/api/candidate/{token}/start")
+    assert start_res.status_code == 200
+    assert start_res.json()["quota_exhausted"] is False
+    turn_id = start_res.json()["current_turn"]["id"]
+
+    # Simulate all keys & models exhausting daily quota with 429 RESOURCE_EXHAUSTED
+    monkeypatch.setenv("GEMINI_API_KEY", "key_a")
+    monkeypatch.setenv("GEMINI_API_KEYS", "key_b")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3-flash-preview")
+    monkeypatch.setenv("GEMINI_QA_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash-lite")
+    get_settings.cache_clear()
+
+    async def fake_sleep(_delay: float):
+        return None
+
+    class ExhaustedModels:
+        async def generate_content(self, **_kwargs):
+            raise RuntimeError("429 RESOURCE_EXHAUSTED daily quota limit reached")
+
+    class ExhaustedClient:
+        def __init__(self, api_key: str):
+            from types import SimpleNamespace
+            self.aio = SimpleNamespace(models=ExhaustedModels())
+
+    monkeypatch.setattr(gemini_service.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(gemini_service.genai, "Client", ExhaustedClient)
+
+    ans_res = await client.post(
+        f"/api/candidate/{token}/answer",
+        json={
+            "turn_id": turn_id,
+            "answer_text": "We use consistent hashing with virtual nodes to minimize key movement across shards.",
+        },
+    )
+    assert ans_res.status_code == 200
+    ans_data = ans_res.json()
+    assert ans_data["quota_exhausted"] is True
+    assert ans_data["should_conclude"] is True
+    assert ans_data["next_turn"] is None
+
+    # Verify assessment is now COMPLETED with deterministic final report and Admin flag
+    rep_res = await client.get(f"/api/admin/assessments/{assessment['id']}/report", headers=headers)
+    assert rep_res.status_code == 200
+    rep = rep_res.json()
+    assert rep["assessment"]["status"] == "COMPLETED"
+    assert rep["assessment"]["auto_completed_reason"] == "API_QUOTA_EXHAUSTED"
+    assert rep["final_report"] is not None
+    assert rep["final_report"]["readiness_score"] > 0
+
+    get_settings.cache_clear()

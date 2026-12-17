@@ -48,6 +48,7 @@ from app.schemas import (
 )
 from app.services.code_runner import execute_code, grade_test_cases
 from app.services.gemini_service import (
+    build_deterministic_report,
     evaluate_and_next_turn,
     generate_coding_problem,
     generate_final_report,
@@ -106,6 +107,81 @@ def _record_usage(
     log["total_output_tokens"] = int(log.get("total_output_tokens", 0)) + int(output_tokens)
     log["compiler_runs_count"] = int(log.get("compiler_runs_count", 0)) + int(compiler_runs)
     assessment.token_usage_log = log
+
+
+def _elapsed_minutes(assessment: Assessment) -> int:
+    if assessment.started_at is None:
+        return 0
+    started = assessment.started_at
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    return max(0, int((datetime.now(timezone.utc) - started).total_seconds() // 60))
+
+
+async def _auto_complete_on_quota_exhaustion(
+    assessment: Assessment,
+    db: AsyncSession,
+) -> None:
+    """Gracefully finalize assessment with deterministic 0-token scoring if daily Gemini quota is exhausted."""
+    await db.flush()
+    assessment.status = "COMPLETED"
+    assessment.completed_at = datetime.now(timezone.utc)
+
+    state = dict(assessment.session_state_json or {})
+    state["auto_completed_reason"] = "API_QUOTA_EXHAUSTED"
+    assessment.session_state_json = state
+
+    turns_rows = (
+        await db.execute(
+            select(InterviewTurn)
+            .where(InterviewTurn.assessment_id == assessment.id)
+            .order_by(InterviewTurn.turn_number.asc())
+        )
+    ).scalars().all()
+    subs_rows = (
+        await db.execute(
+            select(CodingSubmission)
+            .where(CodingSubmission.assessment_id == assessment.id)
+            .order_by(CodingSubmission.id.asc())
+        )
+    ).scalars().all()
+
+    turns_data = [
+        {
+            "turn_number": t.turn_number,
+            "round_type": t.round_type,
+            "topic_tag": t.topic_tag,
+            "difficulty_level": t.difficulty_level,
+            "ai_question": t.ai_question,
+            "candidate_answer": t.candidate_answer,
+            "ai_evaluation_json": t.ai_evaluation_json,
+        }
+        for t in turns_rows
+    ]
+    subs_data = [
+        {
+            "problem_title": s.problem_title,
+            "language": s.language,
+            "passed_count": s.passed_count,
+            "total_count": s.total_count,
+            "ai_code_review": s.ai_code_review,
+        }
+        for s in subs_rows
+    ]
+
+    report_payload = build_deterministic_report(
+        candidate_name=assessment.candidate_name,
+        company_name=_effective_company_name(assessment),
+        topics=assessment.curriculum.parsed_topics_json or [],
+        turns=turns_data,
+        coding_submissions=subs_data,
+        oa_state=assessment.oa_exam_state_json or {},
+    )
+    if assessment.final_report is None:
+        db.add(FinalReport(assessment_id=assessment.id, **report_payload))
+    else:
+        for k, v in report_payload.items():
+            setattr(assessment.final_report, k, v)
 
 
 def _effective_company_name(assessment: Assessment) -> str:
@@ -352,6 +428,7 @@ async def start_interview(
             evaluation_weights=_effective_weights(assessment),
         )
         usage = opening.pop("_usage", {})
+        quota_exhausted = bool(opening.pop("quota_exhausted", False))
         _record_usage(
             assessment,
             input_tokens=usage.get("input_tokens", 0),
@@ -377,9 +454,22 @@ async def start_interview(
             ai_evaluation_json={},
         )
         db.add(first_turn)
+        if quota_exhausted:
+            await _auto_complete_on_quota_exhaustion(assessment, db)
         await db.commit()
         await db.refresh(first_turn)
         turns = [first_turn]
+        if quota_exhausted:
+            return CandidateStartResponse(
+                status=assessment.status,
+                started_at=assessment.started_at or datetime.now(timezone.utc),
+                duration_minutes=assessment.duration_minutes,
+                interviewer_name=assessment.interviewer_name,
+                current_turn=InterviewTurnOut.model_validate(first_turn),
+                coding_problem=None,
+                turns=[InterviewTurnOut.model_validate(first_turn)],
+                quota_exhausted=True,
+            )
     else:
         turns = list(assessment.turns)
 
@@ -451,9 +541,12 @@ async def submit_answer(
         academic_year=assessment.academic_year,
         custom_topics_text=assessment.custom_topics_text,
         evaluation_weights=_effective_weights(assessment),
+        duration_minutes=assessment.duration_minutes,
+        elapsed_minutes=_elapsed_minutes(assessment),
     )
 
     usage = result.pop("_usage", {})
+    quota_exhausted = bool(result.pop("quota_exhausted", False))
     _record_usage(
         assessment,
         input_tokens=usage.get("input_tokens", 0),
@@ -475,12 +568,25 @@ async def submit_answer(
             gaps.append(g)
 
     assessment.session_state_json = {
+        **state,
         "covered_topics": covered[-6:],
         "current_difficulty": result["next_difficulty_level"],
         "identified_gaps": gaps[-4:],
         "last_question": result["ai_question"][:140],
         "last_answer": current_turn.candidate_answer[:160],
     }
+
+    if quota_exhausted:
+        await _auto_complete_on_quota_exhaustion(assessment, db)
+        await db.commit()
+        await db.refresh(current_turn)
+        return CandidateAnswerResponse(
+            evaluated_turn=InterviewTurnOut.model_validate(current_turn),
+            next_turn=None,
+            coding_problem=None,
+            should_conclude=True,
+            quota_exhausted=True,
+        )
 
     next_turn_obj: InterviewTurn | None = None
     coding_problem_spec: CodingProblemSpec | None = None
@@ -614,6 +720,7 @@ async def submit_candidate_code(
         total_count=total_count,
     )
     usage = review.pop("_usage", {})
+    quota_exhausted = bool(review.pop("quota_exhausted", False))
     _record_usage(
         assessment,
         input_tokens=usage.get("input_tokens", 0),
@@ -646,6 +753,17 @@ async def submit_candidate_code(
                 "depth_score": round((passed_count / max(1, total_count)) * 10, 1),
                 "notes": review["ai_code_review"],
             }
+
+    if quota_exhausted:
+        await _auto_complete_on_quota_exhaustion(assessment, db)
+        await db.commit()
+        await db.refresh(submission)
+        return CodeSubmitResponse(
+            submission=CodingSubmissionOut.model_validate(submission),
+            test_results=test_results,
+            next_turn=None,
+            quota_exhausted=True,
+        )
 
     next_turn_num = (assessment.turns[-1].turn_number + 1) if assessment.turns else 1
     next_turn = InterviewTurn(
@@ -721,12 +839,17 @@ async def finish_assessment(
         turns=turns_data,
         coding_submissions=subs_data,
         evaluation_weights=_effective_weights(assessment),
+        oa_state=assessment.oa_exam_state_json or {},
     )
     _record_usage(
         assessment,
         input_tokens=usage.get("input_tokens", 0),
         output_tokens=usage.get("output_tokens", 0),
     )
+    if usage.get("quota_exhausted"):
+        state = dict(assessment.session_state_json or {})
+        state["auto_completed_reason"] = "API_QUOTA_EXHAUSTED"
+        assessment.session_state_json = state
 
     if assessment.final_report is None:
         report = FinalReport(
@@ -862,6 +985,8 @@ async def _get_or_create_oa_exam(
                     exam_json=exam,
                 )
             )
+    if usage.get("quota_exhausted"):
+        exam["quota_exhausted"] = True
     return exam
 
 
@@ -881,12 +1006,16 @@ async def start_oa_exam(
         assessment.started_at = datetime.now(timezone.utc)
 
     exam_data = await _get_or_create_oa_exam(assessment, db)
+    oa_quota_exhausted = bool(exam_data.get("quota_exhausted", False))
     state = dict(assessment.oa_exam_state_json or {})
     if not state.get("mcqs"):
         state["mcqs"] = exam_data.get("mcqs", [])
         state["coding_problems"] = exam_data.get("coding_problems", [])
         state["oa_submitted"] = False
         assessment.oa_exam_state_json = state
+
+    if oa_quota_exhausted:
+        await _auto_complete_on_quota_exhaustion(assessment, db)
 
     await db.commit()
 
@@ -924,6 +1053,7 @@ async def start_oa_exam(
         negative_marking=assessment.negative_marking,
         mcqs=mcqs_out,
         coding_problems=coding_out,
+        quota_exhausted=oa_quota_exhausted,
     )
 
 

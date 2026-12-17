@@ -173,7 +173,7 @@ async def _generate_json_with_usage(
     settings = get_settings()
     all_keys = settings.gemini_api_keys_list
     models = settings.gemini_qa_models_list if tier == "qa" else settings.gemini_models_list
-    zero_usage = {"input_tokens": 0, "output_tokens": 0}
+    zero_usage: dict[str, Any] = {"input_tokens": 0, "output_tokens": 0, "quota_exhausted": False}
     if not all_keys or not models:
         return None, zero_usage
 
@@ -187,6 +187,7 @@ async def _generate_json_with_usage(
 
     start_idx = _active_key_index % len(all_keys)
     ordered_keys = all_keys[start_idx:] + all_keys[:start_idx]
+    exhausted_quota = False
 
     for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
         saw_retryable = False
@@ -200,9 +201,10 @@ async def _generate_json_with_usage(
                         config=config,
                     )
                     um = getattr(response, "usage_metadata", None)
-                    usage = {
+                    usage: dict[str, Any] = {
                         "input_tokens": int(getattr(um, "prompt_token_count", 0) or 0),
                         "output_tokens": int(getattr(um, "candidates_token_count", 0) or 0),
+                        "quota_exhausted": False,
                     }
                     raw_text = (response.text or "").strip()
                     if not raw_text:
@@ -213,6 +215,7 @@ async def _generate_json_with_usage(
                 except Exception as exc:
                     if _is_retryable_gemini_error(exc):
                         saw_retryable = True
+                        exhausted_quota = True
                     continue
 
         if not saw_retryable or attempt >= MAX_RATE_LIMIT_RETRIES:
@@ -220,7 +223,7 @@ async def _generate_json_with_usage(
         delay = BASE_RETRY_DELAY_SECONDS * (2**attempt) + random.uniform(0.05, 0.25)
         await asyncio.sleep(delay)
 
-    return None, zero_usage
+    return None, {"input_tokens": 0, "output_tokens": 0, "quota_exhausted": exhausted_quota}
 
 
 async def _generate_json(
@@ -415,6 +418,7 @@ async def generate_opening_question(
             "topic_tag": str(data.get("topic") or data.get("topic_tag") or first_topic),
             "difficulty_level": 2,
             "ai_question": strip_markdown_for_speech(q_text),
+            "quota_exhausted": False,
             "_usage": usage,
         }
 
@@ -440,6 +444,7 @@ async def generate_opening_question(
         "topic_tag": first_topic,
         "difficulty_level": 2,
         "ai_question": fallback_q,
+        "quota_exhausted": bool(usage.get("quota_exhausted", False)),
         "_usage": usage,
     }
 
@@ -493,6 +498,8 @@ async def evaluate_and_next_turn(
     academic_year: str = "4th Year",
     custom_topics_text: str = "",
     evaluation_weights: dict[str, int] | None = None,
+    duration_minutes: int = 45,
+    elapsed_minutes: int = 0,
 ) -> dict[str, Any]:
     """Evaluate answer with campus ramp-up curve and >=80% adherence to custom topics."""
     sys_prompt = build_interviewer_system_instruction(
@@ -533,6 +540,7 @@ async def evaluate_and_next_turn(
         f"Current Q (Turn {turn_num}, {current_turn['topic_tag']}, L{current_turn['difficulty_level']}): "
         f"{current_turn['ai_question'][:260]}\n"
         f"Answer: {candidate_answer[:700]}\n"
+        f"Soft Pacing Guide: {duration_minutes}m target (~{elapsed_minutes}m elapsed). Pace transitions naturally without abruptly terminating.\n"
         f"Target next phase: {recommended_next}. Ramp-up target difficulty: L{target_diff} (cap L{cal['max_diff']}; "
         "if answer is weak <6/10, step down to L2 foundational clarity; only go L4 on Turn 5+ if L3 was strong). "
         "Write ONE concise spoken next question (2-3 sentences, no markdown). "
@@ -582,6 +590,7 @@ async def evaluate_and_next_turn(
             "next_topic_tag": next_topic,
             "next_difficulty_level": next_diff,
             "ai_question": next_q,
+            "quota_exhausted": False,
             "_usage": usage,
         }
 
@@ -615,6 +624,7 @@ async def evaluate_and_next_turn(
                 "Okay, fair enough. That covers everything I wanted to evaluate today. "
                 "You can go ahead and submit your assessment now."
             ),
+            "quota_exhausted": bool(usage.get("quota_exhausted", False)),
             "_usage": usage,
         }
 
@@ -636,6 +646,7 @@ async def evaluate_and_next_turn(
                 f"Okay, fair enough. Let's move into a hands-on coding problem aligned with {next_topic}. "
                 "I've opened the problem in your editor—read the constraints, write clean code, and run the sample tests before submitting."
             ),
+            "quota_exhausted": bool(usage.get("quota_exhausted", False)),
             "_usage": usage,
         }
 
@@ -657,6 +668,7 @@ async def evaluate_and_next_turn(
                 "Alright, let's shift gears to teamwork and ownership. "
                 "Tell me about a project challenge or bug where you had to debug under a tight deadline and what you learned."
             ),
+            "quota_exhausted": bool(usage.get("quota_exhausted", False)),
             "_usage": usage,
         }
 
@@ -676,6 +688,7 @@ async def evaluate_and_next_turn(
         "ai_question": (
             f"Okay, fair enough. Moving to {next_topic}—what edge cases or time-complexity trade-offs should we watch out for when implementing it cleanly?"
         ),
+        "quota_exhausted": bool(usage.get("quota_exhausted", False)),
         "_usage": usage,
     }
 
@@ -717,6 +730,7 @@ async def review_coding_submission(
             "next_topic_tag": "Engineering Ownership",
             "next_difficulty_level": 3,
             "ai_question": strip_markdown_for_speech(str(data.get("next_q") or data.get("ai_question"))),
+            "quota_exhausted": False,
             "_usage": usage,
         }
 
@@ -729,6 +743,7 @@ async def review_coding_submission(
             f"Alright, your submission passed {passed_count} out of {total_count} test cases. "
             "Before we wrap up, tell me about a tricky production bug you owned end-to-end and what changed afterward."
         ),
+        "quota_exhausted": bool(usage.get("quota_exhausted", False)),
         "_usage": usage,
     }
 
@@ -738,6 +753,88 @@ async def review_coding_submission(
 # ==============================================================================
 
 
+def build_deterministic_report(
+    candidate_name: str,
+    company_name: str,
+    topics: list[dict[str, Any]],
+    turns: list[dict[str, Any]],
+    coding_submissions: list[dict[str, Any]],
+    oa_state: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build final evaluation report deterministically in Python (0 LLM tokens)."""
+    answered = [t for t in turns if t.get("candidate_answer")]
+    tech_scores = [
+        float(t.get("ai_evaluation_json", {}).get("score", 6.0)) * 10
+        for t in answered
+        if t.get("round_type") == "TECHNICAL_QA"
+    ]
+    comm_scores = [
+        float(t.get("ai_evaluation_json", {}).get("clarity_score", 6.5)) * 10
+        for t in answered
+    ]
+    coding_scores = [
+        (sub["passed_count"] / max(1, sub["total_count"])) * 100
+        for sub in coding_submissions
+    ]
+
+    oa_submitted = bool((oa_state or {}).get("oa_submitted"))
+    if oa_submitted and not tech_scores:
+        technical_score = round(float((oa_state or {}).get("mcq_accuracy") or 60.0), 1)
+    else:
+        technical_score = round(sum(tech_scores) / len(tech_scores), 1) if tech_scores else 60.0
+
+    communication_score = (
+        round(sum(comm_scores) / len(comm_scores), 1)
+        if comm_scores
+        else (round(float((oa_state or {}).get("mcq_accuracy") or 65.0), 1) if oa_submitted else 65.0)
+    )
+    if coding_scores:
+        coding_score = round(sum(coding_scores) / len(coding_scores), 1)
+    elif oa_submitted:
+        coding_score = round(float((oa_state or {}).get("coding_score") or 50.0), 1)
+    else:
+        coding_score = 50.0
+
+    readiness = round(0.45 * technical_score + 0.35 * coding_score + 0.20 * communication_score, 1)
+
+    topic_map: dict[str, list[float]] = {}
+    for t in answered:
+        tag = t.get("topic_tag", "General")
+        sc = float(t.get("ai_evaluation_json", {}).get("score", 6.0)) * 10
+        topic_map.setdefault(tag, []).append(sc)
+
+    strong, weak = [], []
+    for tag, vals in topic_map.items():
+        avg = round(sum(vals) / len(vals), 1)
+        if avg >= 70:
+            strong.append({"topic": tag, "score": avg, "evidence": "Solid conceptual clarity."})
+        else:
+            weak.append({"topic": tag, "score": avg, "gap": "Needs deeper edge-case & complexity depth."})
+
+    if not strong and topics:
+        strong.append({"topic": topics[0]["topic"], "score": technical_score, "evidence": "Baseline familiarity."})
+    if not weak and len(topics) > 1:
+        weak.append({"topic": topics[-1]["topic"], "score": max(40.0, technical_score - 15), "gap": "Limited production trade-off depth."})
+
+    return {
+        "readiness_score": readiness,
+        "technical_score": technical_score,
+        "coding_score": coding_score,
+        "communication_score": communication_score,
+        "strong_topics_json": strong,
+        "weak_topics_json": weak,
+        "executive_summary": (
+            f"{candidate_name} completed {len(answered)} interview turns and {len(coding_submissions)} coding submission(s) "
+            f"for {company_name}, achieving a readiness score of {readiness}/100."
+        ),
+        "recommendations_json": [
+            "Practice edge-case verification and time/space complexity analysis.",
+            "Articulate scaling bottlenecks clearly for high-concurrency systems.",
+            "Use structured STAR framing for behavioral ownership stories.",
+        ],
+    }
+
+
 async def generate_final_report(
     candidate_name: str,
     company_name: str,
@@ -745,7 +842,8 @@ async def generate_final_report(
     turns: list[dict[str, Any]],
     coding_submissions: list[dict[str, Any]],
     evaluation_weights: dict[str, int] | None = None,
-) -> tuple[dict[str, Any], dict[str, int]]:
+    oa_state: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Synthesize compressed turn evaluations and coding metrics (max_output_tokens=800)."""
     w = evaluation_weights or {"dsa": 40, "cs_fundamentals": 25, "system_design": 20, "behavioral": 15}
     compact_turns = [
@@ -801,63 +899,15 @@ async def generate_final_report(
             usage,
         )
 
-    answered = [t for t in turns if t.get("candidate_answer")]
-    tech_scores = [
-        float(t.get("ai_evaluation_json", {}).get("score", 6.0)) * 10
-        for t in answered
-        if t.get("round_type") == "TECHNICAL_QA"
-    ]
-    comm_scores = [
-        float(t.get("ai_evaluation_json", {}).get("clarity_score", 6.5)) * 10
-        for t in answered
-    ]
-    coding_scores = [
-        (sub["passed_count"] / max(1, sub["total_count"])) * 100
-        for sub in coding_submissions
-    ]
-
-    technical_score = round(sum(tech_scores) / len(tech_scores), 1) if tech_scores else 60.0
-    communication_score = round(sum(comm_scores) / len(comm_scores), 1) if comm_scores else 65.0
-    coding_score = round(sum(coding_scores) / len(coding_scores), 1) if coding_scores else 50.0
-    readiness = round(0.45 * technical_score + 0.35 * coding_score + 0.20 * communication_score, 1)
-
-    topic_map: dict[str, list[float]] = {}
-    for t in answered:
-        tag = t.get("topic_tag", "General")
-        sc = float(t.get("ai_evaluation_json", {}).get("score", 6.0)) * 10
-        topic_map.setdefault(tag, []).append(sc)
-
-    strong, weak = [], []
-    for tag, vals in topic_map.items():
-        avg = round(sum(vals) / len(vals), 1)
-        if avg >= 70:
-            strong.append({"topic": tag, "score": avg, "evidence": "Solid conceptual clarity."})
-        else:
-            weak.append({"topic": tag, "score": avg, "gap": "Needs deeper edge-case & complexity depth."})
-
-    if not strong and topics:
-        strong.append({"topic": topics[0]["topic"], "score": technical_score, "evidence": "Baseline familiarity."})
-    if not weak and len(topics) > 1:
-        weak.append({"topic": topics[-1]["topic"], "score": max(40.0, technical_score - 15), "gap": "Limited production trade-off depth."})
-
     return (
-        {
-            "readiness_score": readiness,
-            "technical_score": technical_score,
-            "coding_score": coding_score,
-            "communication_score": communication_score,
-            "strong_topics_json": strong,
-            "weak_topics_json": weak,
-            "executive_summary": (
-                f"{candidate_name} completed {len(answered)} interview turns and {len(coding_submissions)} coding submission(s) "
-                f"for {company_name}, achieving a readiness score of {readiness}/100."
-            ),
-            "recommendations_json": [
-                "Practice edge-case verification and time/space complexity analysis.",
-                "Articulate scaling bottlenecks clearly for high-concurrency systems.",
-                "Use structured STAR framing for behavioral ownership stories.",
-            ],
-        },
+        build_deterministic_report(
+            candidate_name=candidate_name,
+            company_name=company_name,
+            topics=topics,
+            turns=turns,
+            coding_submissions=coding_submissions,
+            oa_state=oa_state,
+        ),
         usage,
     )
 

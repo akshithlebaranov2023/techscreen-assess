@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import {
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   Code2,
   MessageSquare,
   Award,
@@ -128,6 +129,26 @@ export const ReportDetail: React.FC = () => {
             {assessment.candidate_email ? `${assessment.candidate_email} • ` : ""}
             Panelist: {assessment.interviewer_name} • Status: {assessment.status}
           </p>
+          <p className="text-xs text-slate-600 font-mono mt-1 tabular-nums">
+            Target: {assessment.duration_minutes} min | Actual:{" "}
+            {assessment.started_at && assessment.completed_at
+              ? `${Math.max(
+                  1,
+                  Math.round(
+                    (new Date(assessment.completed_at).getTime() -
+                      new Date(assessment.started_at).getTime()) /
+                      60000
+                  )
+                )} min`
+              : "—"}
+          </p>
+          {assessment.auto_completed_reason === "API_QUOTA_EXHAUSTED" && (
+            <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-200 text-[11px] font-medium text-amber-800">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              Session auto-completed: daily API quota reached across all keys (scored
+              deterministically from saved responses).
+            </div>
+          )}
         </div>
 
         <span

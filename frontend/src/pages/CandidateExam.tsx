@@ -47,10 +47,11 @@ const MAX_RUNS_PER_PROBLEM = 10;
 const RUN_COOLDOWN_SECONDS = 5;
 
 function formatTimer(seconds: number): string {
-  const s = Math.max(0, seconds);
+  const s = Math.abs(seconds);
   const mins = Math.floor(s / 60);
   const secs = s % 60;
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  const clock = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  return seconds <= 0 ? `OT +${clock}` : clock;
 }
 
 export const CandidateExam: React.FC = () => {
@@ -211,6 +212,14 @@ export const CandidateExam: React.FC = () => {
         const { data: oa } = await apiClient.post<OAStartData>(
           `/api/candidate/${inviteToken}/oa/start`
         );
+        if (oa.quota_exhausted) {
+          closeSharedLockWindow();
+          if (document.fullscreenElement) {
+            document.exitFullscreen().catch(() => {});
+          }
+          navigate(`/assess/${inviteToken}/complete`, { replace: true });
+          return;
+        }
         setMcqs(oa.mcqs || []);
         setCodingProblems(oa.coding_problems || []);
         setNegativeMarking(Boolean(oa.negative_marking));
@@ -256,21 +265,14 @@ export const CandidateExam: React.FC = () => {
     Boolean(proctoring.focusLostReason) ||
     !proctoring.isFullscreen;
 
-  // Countdown timer
+  // Soft pacing timer: switches to OT +MM:SS when target reaches 00:00 (manual submit only)
   useEffect(() => {
     if (loading || !info || transitionResult || error) return;
     const timer = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(timer);
-          submitAssessment(true);
-          return 0;
-        }
-        return prev - 1;
-      });
+      setSecondsLeft((prev) => prev - 1);
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [loading, info, transitionResult, error, submitAssessment]);
+  }, [loading, info, transitionResult, error]);
 
   // Run button cooldown
   useEffect(() => {
@@ -625,7 +627,9 @@ export const CandidateExam: React.FC = () => {
           )}
           <div
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono font-semibold border tabular-nums ${
-              secondsLeft <= 180
+              secondsLeft <= 0
+                ? "bg-amber-500/20 text-amber-200 border-amber-400/50"
+                : secondsLeft <= 180
                 ? "bg-red-500/15 text-red-300 border-red-400/30"
                 : "bg-white/5 text-slate-200 border-white/10"
             }`}
@@ -639,10 +643,16 @@ export const CandidateExam: React.FC = () => {
             onClick={() => setShowConfirmModal(true)}
             disabled={submitting}
           >
-            Submit Assessment
+            Finish &amp; Submit
           </Button>
         </div>
       </header>
+
+      {secondsLeft <= 0 && !proctoring.clipboardWarning && (
+        <div className="bg-amber-500/10 border-b border-amber-400/30 px-4 py-1 text-[11px] font-medium text-amber-200 flex items-center justify-center gap-2 shrink-0">
+          Target time reached — you may continue and click Finish when ready.
+        </div>
+      )}
 
       {proctoring.clipboardWarning && (
         <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-1.5 text-[11px] font-medium text-amber-200 flex items-center justify-center gap-2 shrink-0">

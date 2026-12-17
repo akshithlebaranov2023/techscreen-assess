@@ -36,8 +36,8 @@ export const CandidateComplete: React.FC = () => {
               Assessment Submitted
             </h1>
             <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-              Thank you. Your technical assessment and code submissions have been recorded and
-              forwarded to the hiring panel.
+              Thank you. Your technical assessment responses and code submissions have been securely
+              recorded and forwarded to the evaluation panel.
             </p>
           </div>
 

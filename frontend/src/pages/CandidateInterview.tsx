@@ -51,6 +51,7 @@ export const CandidateInterview: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isFinishing, setIsFinishing] = useState(false);
+  const [showFinishConfirm, setShowFinishConfirm] = useState(false);
   const [shouldConclude, setShouldConclude] = useState(false);
   const [localNotice, setLocalNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,8 +71,21 @@ export const CandidateInterview: React.FC = () => {
 
   const voice = useVoiceInterview();
 
+  const redirectGracefullyComplete = useCallback(() => {
+    if (!inviteToken) return;
+    voice.stopListening();
+    voice.stopSpeaking();
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    closeSharedLockWindow();
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+    navigate(`/assess/${inviteToken}/complete`, { replace: true });
+  }, [inviteToken, navigate, voice]);
+
   const handleFinishAssessment = useCallback(async () => {
     if (!inviteToken) return;
+    setShowFinishConfirm(false);
     voice.stopListening();
     voice.stopSpeaking();
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -133,6 +147,11 @@ export const CandidateInterview: React.FC = () => {
           `/api/candidate/${inviteToken}/start`
         );
         setLatencyMs(Math.round(performance.now() - t0));
+
+        if (startData.quota_exhausted) {
+          redirectGracefullyComplete();
+          return;
+        }
 
         setTurns(startData.turns);
         setCurrentTurn(startData.current_turn);
@@ -217,20 +236,24 @@ export const CandidateInterview: React.FC = () => {
     }
   }, [codingProblem, currentTurn?.round_type]);
 
-  // Countdown timer
+  // Soft pacing timer: transitions to OT +MM:SS at 00:00 without auto-submitting
   useEffect(() => {
     const interval = setInterval(() => {
       const elapsedSec = Math.floor((Date.now() - startedAtMs) / 1000);
-      const rem = Math.max(0, durationMinutes * 60 - elapsedSec);
+      const rem = durationMinutes * 60 - elapsedSec;
       setRemainingSeconds(rem);
     }, 1000);
     return () => clearInterval(interval);
   }, [startedAtMs, durationMinutes]);
 
+  const isOvertime = remainingSeconds <= 0;
+
   const formattedTime = useMemo(() => {
-    const mins = Math.floor(remainingSeconds / 60);
-    const secs = remainingSeconds % 60;
-    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    const abs = Math.abs(remainingSeconds);
+    const mins = Math.floor(abs / 60);
+    const secs = abs % 60;
+    const clock = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    return remainingSeconds <= 0 ? `OT +${clock}` : clock;
   }, [remainingSeconds]);
 
   const handleAnswerSubmit = async () => {
@@ -294,6 +317,11 @@ export const CandidateInterview: React.FC = () => {
       );
       voice.setTranscript("");
 
+      if (data.quota_exhausted) {
+        redirectGracefullyComplete();
+        return;
+      }
+
       if (data.next_turn) {
         setTurns((prev) => [...prev, data.next_turn!]);
         setCurrentTurn(data.next_turn);
@@ -318,6 +346,10 @@ export const CandidateInterview: React.FC = () => {
 
   const handleCodeSubmitted = (result: CodeSubmitResult) => {
     setCodingProblem(null);
+    if (result.quota_exhausted) {
+      redirectGracefullyComplete();
+      return;
+    }
     if (result.next_turn) {
       setTurns((prev) => [...prev, result.next_turn!]);
       setCurrentTurn(result.next_turn);
@@ -426,6 +458,44 @@ export const CandidateInterview: React.FC = () => {
         </div>
       )}
 
+      {/* Manual Finish Confirmation Modal */}
+      {showFinishConfirm && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <StudioCard className="max-w-md w-full p-6 space-y-4 border-white/15">
+            <h2 className="text-base font-bold text-white">Finish &amp; Submit Interview?</h2>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Once submitted, your recorded responses and code submissions will be finalized and
+              forwarded to the evaluation panel. You will not be able to re-enter this link.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowFinishConfirm(false)}
+                disabled={isFinishing}
+              >
+                Continue Interview
+              </Button>
+              <Button
+                type="button"
+                variant="emerald"
+                size="sm"
+                onClick={handleFinishAssessment}
+                disabled={isFinishing}
+              >
+                {isFinishing ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <LogOut className="w-3.5 h-3.5" />
+                )}
+                Confirm Finish
+              </Button>
+            </div>
+          </StudioCard>
+        </div>
+      )}
+
       {/* Compact 44px Top Telemetry Bar */}
       <header className="h-11 px-4 bg-[#0B101B] border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
@@ -486,7 +556,9 @@ export const CandidateInterview: React.FC = () => {
 
           <div
             className={`px-2.5 py-1 rounded-md font-mono text-xs font-semibold border tabular-nums ${
-              remainingSeconds < 300
+              isOvertime
+                ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+                : remainingSeconds < 300
                 ? "bg-red-500/15 border-red-500/40 text-red-300"
                 : "bg-white/5 border-white/10 text-slate-100"
             }`}
@@ -498,7 +570,7 @@ export const CandidateInterview: React.FC = () => {
             type="button"
             variant="emerald"
             size="xs"
-            onClick={handleFinishAssessment}
+            onClick={() => setShowFinishConfirm(true)}
             disabled={isFinishing}
           >
             {isFinishing ? (
@@ -506,7 +578,7 @@ export const CandidateInterview: React.FC = () => {
             ) : (
               <LogOut className="w-3 h-3" />
             )}
-            Finish
+            Finish Interview
           </Button>
         </div>
       </header>
@@ -517,11 +589,13 @@ export const CandidateInterview: React.FC = () => {
           isScreenFrozen ? "blur-md pointer-events-none select-none" : ""
         }`}
       >
-        {(localNotice || shouldConclude || proctor.clipboardWarning) && (
+        {(localNotice || shouldConclude || isOvertime || proctor.clipboardWarning) && (
           <div
             className={`shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-lg border text-xs ${
               proctor.clipboardWarning
                 ? "bg-red-500/15 border-red-400/30 text-red-200"
+                : isOvertime
+                ? "bg-amber-500/10 border-amber-400/30 text-amber-200"
                 : "bg-blue-500/10 border-blue-400/25 text-blue-200"
             }`}
           >
@@ -530,11 +604,18 @@ export const CandidateInterview: React.FC = () => {
               {proctor.clipboardWarning
                 ? proctor.clipboardWarning
                 : shouldConclude
-                ? "Assessment rounds complete. Click Finish in the top right to submit your evaluation."
+                ? "Assessment rounds complete. Click Finish Interview in the top right to submit your evaluation."
+                : isOvertime
+                ? "Target time reached — you may continue and click Finish when ready."
                 : localNotice}
             </span>
             {shouldConclude && !proctor.clipboardWarning && (
-              <Button type="button" variant="emerald" size="xs" onClick={handleFinishAssessment}>
+              <Button
+                type="button"
+                variant="emerald"
+                size="xs"
+                onClick={() => setShowFinishConfirm(true)}
+              >
                 Submit Assessment
               </Button>
             )}

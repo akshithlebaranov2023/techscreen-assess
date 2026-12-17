@@ -156,6 +156,7 @@ class AssessmentSummaryOut(BaseModel):
     oa_pattern: str = "CAMPUS_STANDARD"
     negative_marking: bool = False
     oa_exam_state_json: dict[str, Any] = Field(default_factory=dict)
+    auto_completed_reason: str = ""
     max_violations: int = 3
     integrity_violations_count: int = 0
     proctoring_events: list[dict[str, Any]] = Field(default_factory=list)
@@ -367,6 +368,7 @@ class CandidateStartResponse(BaseModel):
     current_turn: InterviewTurnOut
     coding_problem: Optional[CodingProblemSpec] = None
     turns: list[InterviewTurnOut] = Field(default_factory=list)
+    quota_exhausted: bool = False
 
 
 class CandidateAnswerRequest(BaseModel):
@@ -381,6 +383,7 @@ class CandidateAnswerResponse(BaseModel):
     should_conclude: bool = False
     is_local_repeat: bool = False
     repeat_message: Optional[str] = None
+    quota_exhausted: bool = False
 
 
 class CodeRunRequest(BaseModel):
@@ -423,6 +426,7 @@ class CodeSubmitResponse(BaseModel):
     submission: CodingSubmissionOut
     test_results: list[dict[str, Any]]
     next_turn: Optional[InterviewTurnOut] = None
+    quota_exhausted: bool = False
 
 
 class CandidateFinishResponse(BaseModel):
@@ -483,6 +487,7 @@ class OAStartResponse(BaseModel):
     negative_marking: bool
     mcqs: list[OAMCQQuestionOut]
     coding_problems: list[OACodingProblemOut]
+    quota_exhausted: bool = False
 
 
 class OARunProblemRequest(BaseModel):
