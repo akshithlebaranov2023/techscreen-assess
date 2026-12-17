@@ -85,7 +85,9 @@ export const CreateAssessment: React.FC = () => {
   const [negativeMarking, setNegativeMarking] = useState(false);
   const [interviewerName, setInterviewerName] = useState("Karthik Rao, Principal Engineer");
   const [durationMinutes, setDurationMinutes] = useState(45);
-  const [maxViolations, setMaxViolations] = useState(3);
+  const [maxViolations, setMaxViolations] = useState(20);
+  const [oaMcqCount, setOaMcqCount] = useState(15);
+  const [customizeTopics, setCustomizeTopics] = useState(false);
   const [selectedCompanyId, setSelectedCompanyId] = useState<number | "">("");
   const [customCompanyName, setCustomCompanyName] = useState("");
   const [weights, setWeights] = useState({
@@ -407,6 +409,23 @@ export const CreateAssessment: React.FC = () => {
 
   const selectedCurriculum = curricula.find((c) => c.id === selectedCurriculumId);
   const selectedCompany = companies.find((c) => c.id === selectedCompanyId);
+  const isCustomCompanyActive =
+    Boolean(customCompanyName.trim()) ||
+    (selectedCompany ? selectedCompany.is_preset === false : false);
+  const showFullTopicEditor = isCustomCompanyActive || customizeTopics;
+
+  const companyFocusAreas = React.useMemo(() => {
+    if (!selectedCompany) return ["DSA & Coding", "CS Core (OS/DBMS)", "Problem Solving"];
+    const areas: string[] = [];
+    if ((selectedCompany.oa_exam_weight || 0) >= 15) areas.push("Aptitude & Technical MCQs");
+    if (selectedCompany.dsa_weight >= 20) areas.push("DSA & Coding");
+    if (selectedCompany.cs_fundamentals_weight >= 15) areas.push("CS Core (OS / DBMS / CN)");
+    if ((selectedCompany.machine_coding_lld_weight || 0) >= 10) areas.push("OOP / Machine Coding");
+    if (selectedCompany.system_design_weight >= 10) areas.push("System Design");
+    if ((selectedCompany.debugging_code_review_weight || 0) >= 10) areas.push("Debugging & Edge Cases");
+    if (selectedCompany.behavioral_weight >= 10) areas.push("Behavioral & Ownership");
+    return areas.length > 0 ? areas : ["Core CS", "DSA & Coding"];
+  }, [selectedCompany]);
 
   const generatedUrl = createdInvite
     ? `${window.location.origin}/assess/${createdInvite.invite_token}`
@@ -507,15 +526,15 @@ export const CreateAssessment: React.FC = () => {
             </div>
           </div>
         ) : (
-          <form onSubmit={handleCreate} className="space-y-5">
+          <form onSubmit={handleCreate} className="space-y-4">
             {error && (
-              <div className="bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl px-4 py-3">
+              <div className="bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl px-4 py-2.5">
                 {error}
               </div>
             )}
 
             {/* Mode Toggle */}
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4">
+            <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">Invitation Mode</h2>
                 <p className="text-xs text-slate-500">
@@ -551,7 +570,7 @@ export const CreateAssessment: React.FC = () => {
             </div>
 
             {/* 1. Candidate / Batch & Academic Year Calibration */}
-            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
               <h2 className="text-sm font-semibold text-slate-900">
                 {linkMode === "batch"
                   ? "1. Batch Cohort, Academic Year & Quota Guard"
@@ -702,7 +721,7 @@ export const CreateAssessment: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
                 {linkMode === "batch" ? (
                   <>
                     <div>
@@ -715,7 +734,7 @@ export const CreateAssessment: React.FC = () => {
                         value={batchTitle}
                         onChange={(e) => setBatchTitle(e.target.value)}
                         placeholder="e.g., Campus Placement Batch - 3rd Year"
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
                       />
                     </div>
                     <div>
@@ -729,7 +748,7 @@ export const CreateAssessment: React.FC = () => {
                         required
                         value={maxUses}
                         onChange={(e) => setMaxUses(Number(e.target.value))}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
                       />
                     </div>
                   </>
@@ -745,7 +764,7 @@ export const CreateAssessment: React.FC = () => {
                         value={candidateName}
                         onChange={(e) => setCandidateName(e.target.value)}
                         placeholder="e.g., Ananya Sharma"
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
                       />
                     </div>
 
@@ -758,7 +777,7 @@ export const CreateAssessment: React.FC = () => {
                         value={candidateEmail}
                         onChange={(e) => setCandidateEmail(e.target.value)}
                         placeholder="ananya@university.edu (optional)"
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
                       />
                     </div>
                   </>
@@ -774,7 +793,7 @@ export const CreateAssessment: React.FC = () => {
                       required
                       value={interviewerName}
                       onChange={(e) => setInterviewerName(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
                     />
                   </div>
                 )}
@@ -789,10 +808,13 @@ export const CreateAssessment: React.FC = () => {
                     max={120}
                     value={durationMinutes}
                     onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
                   />
                 </div>
+              </div>
 
+              {/* Balanced 2-Column Row: Proctoring Strike Limit + OA MCQ Count */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Proctoring Strike Limit (Auto-Submit Threshold)
@@ -802,15 +824,31 @@ export const CreateAssessment: React.FC = () => {
                     min={1}
                     max={20}
                     value={maxViolations}
-                    onChange={(e) => setMaxViolations(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    onChange={(e) => setMaxViolations(Math.max(1, Math.min(20, Number(e.target.value) || 20)))}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm tabular-nums"
                   />
                 </div>
+
+                {assessmentMode !== "LIVE_INTERVIEW" && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      OA MCQ Count
+                    </label>
+                    <input
+                      type="number"
+                      min={5}
+                      max={30}
+                      value={oaMcqCount}
+                      onChange={(e) => setOaMcqCount(Math.max(5, Math.min(30, Number(e.target.value) || 15)))}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm tabular-nums"
+                    />
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* 2. Hybrid Topic Selector (Preset Tracks + Free-Text Custom Topics + Optional PDF) */}
-            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+            {/* 2. Hybrid Topic Selector (Auto-applied Preset Focus vs Custom Topics & PDF) */}
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
               <h2 className="text-sm font-semibold text-slate-900">
                 2. Company Style & Hybrid Topic Selection
               </h2>
@@ -937,46 +975,91 @@ export const CreateAssessment: React.FC = () => {
                 </div>
               </div>
 
-              {/* Hybrid Split: Preset Multi-Select Chips + Free-Text Custom Topics */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
-                <div className="space-y-2.5">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Preset Tracks & Multi-Select Focus Chips
-                  </label>
-                  <select
-                    value={selectedCurriculumId}
-                    onChange={(e) => setSelectedCurriculumId(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                  >
-                    {curricula.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.is_preset ? "[Preset] " : "[Custom] "}
-                        {c.title}
-                      </option>
-                    ))}
-                  </select>
-
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {QUICK_PRESET_CHIPS.map((chip) => {
-                      const active = selectedPresetChips.includes(chip);
-                      return (
+              {/* Hybrid Split: Auto-Applied Preset Focus Pills OR Full Track Selector + Free-Text Topics */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2.5 border-t border-slate-100">
+                {showFullTopicEditor ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Preset Tracks & Multi-Select Focus Chips
+                      </label>
+                      {!isCustomCompanyActive && (
                         <button
-                          key={chip}
                           type="button"
-                          onClick={() => togglePresetChip(chip)}
-                          className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
-                            active
-                              ? "bg-blue-600 text-white border-blue-600"
-                              : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                          }`}
+                          onClick={() => setCustomizeTopics(false)}
+                          className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 underline cursor-pointer"
                         >
-                          {active ? "✓ " : "+ "}
-                          {chip}
+                          Use Preset Summary
                         </button>
-                      );
-                    })}
+                      )}
+                    </div>
+                    <select
+                      value={selectedCurriculumId}
+                      onChange={(e) => setSelectedCurriculumId(Number(e.target.value))}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white"
+                    >
+                      {curricula.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.is_preset ? "[Preset] " : "[Custom] "}
+                          {c.title}
+                        </option>
+                      ))}
+                    </select>
+
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {QUICK_PRESET_CHIPS.map((chip) => {
+                        const active = selectedPresetChips.includes(chip);
+                        return (
+                          <button
+                            key={chip}
+                            type="button"
+                            onClick={() => togglePresetChip(chip)}
+                            className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                              active
+                                ? "bg-blue-600 text-white border-blue-600"
+                                : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                            }`}
+                          >
+                            {active ? "✓ " : "+ "}
+                            {chip}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Recommended Focus Areas ({selectedCompany?.name || "Preset"})
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setCustomizeTopics(true)}
+                        className="text-xs font-semibold text-blue-600 hover:text-blue-700 underline cursor-pointer"
+                      >
+                        Customize Topics
+                      </button>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {companyFocusAreas.map((area) => (
+                          <span
+                            key={area}
+                            className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200"
+                          >
+                            {area}
+                          </span>
+                        ))}
+                      </div>
+                      {selectedCompany?.custom_notes && (
+                        <p className="text-[11px] text-slate-600 leading-snug">
+                          {selectedCompany.custom_notes}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 <div className="space-y-1.5">
                   <label className="block text-xs font-semibold text-slate-700">
@@ -984,90 +1067,125 @@ export const CreateAssessment: React.FC = () => {
                     <span className="font-normal text-slate-400">(Saved directly on invite)</span>
                   </label>
                   <textarea
-                    rows={4}
+                    rows={3}
                     value={customTopicsFreeText}
                     onChange={(e) => setCustomTopicsFreeText(e.target.value)}
                     placeholder="Type any topics freely, e.g.: SQL Joins & Normalization, Deadlocks, Binary Search Trees, React Hooks, OOPS Polymorphism"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                   <p className="text-[11px] text-slate-500">
                     {assessmentMode === "OA_EXAM"
                       ? "80%+ of OA Technical MCQs and Coding problems will target these topics."
+                      : assessmentMode === "FULL_LOOP"
+                      ? "80%+ of Technical MCQs, Coding problems, and Karthik Rao's live questions will target these topics."
                       : "80%+ of Karthik Rao's technical questions and coding problem will target these topics + selected tracks."}
                   </p>
                 </div>
               </div>
 
-              {/* Optional Syllabus PDF / Text Uploader */}
-              <div className="pt-3 border-t border-slate-100 space-y-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSyllabusMode("select")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                      syllabusMode === "select"
-                        ? "bg-slate-900 text-white"
-                        : "bg-slate-100 text-slate-700"
-                    }`}
-                  >
-                    Inspect Track Breakdown
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSyllabusMode("custom_text")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                      syllabusMode === "custom_text"
-                        ? "bg-slate-900 text-white"
-                        : "bg-slate-100 text-slate-700"
-                    }`}
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Save New Syllabus From Text
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSyllabusMode("custom_pdf")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                      syllabusMode === "custom_pdf"
-                        ? "bg-slate-900 text-white"
-                        : "bg-slate-100 text-slate-700"
-                    }`}
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    Upload Optional Syllabus PDF
-                  </button>
-                </div>
+              {/* Section 2 Primary Track Competencies + Optional Syllabus PDF Uploader */}
+              <div className="pt-2.5 border-t border-slate-100 space-y-2.5">
+                {showFullTopicEditor && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSyllabusMode("select")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                        syllabusMode === "select"
+                          ? "bg-slate-900 text-white"
+                          : "bg-slate-100 text-slate-700"
+                      }`}
+                    >
+                      Inspect Track Breakdown
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSyllabusMode("custom_text")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                        syllabusMode === "custom_text"
+                          ? "bg-slate-900 text-white"
+                          : "bg-slate-100 text-slate-700"
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Save New Syllabus From Text
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSyllabusMode("custom_pdf")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                        syllabusMode === "custom_pdf"
+                          ? "bg-slate-900 text-white"
+                          : "bg-slate-100 text-slate-700"
+                      }`}
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      Upload Optional Syllabus PDF
+                    </button>
+                  </div>
+                )}
 
-                {syllabusMode === "select" ? (
-                  selectedCurriculum && (
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
-                      <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                        <BookOpen className="w-3.5 h-3.5 text-blue-600" />
-                        Primary Track Competencies ({selectedCurriculum.parsed_topics_json.length})
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {selectedCurriculum.parsed_topics_json.map((t, i) => (
-                          <div
-                            key={i}
-                            className="bg-white border border-slate-200 rounded-lg p-2 text-xs"
-                          >
-                            <div className="font-semibold text-slate-800">
-                              {t.topic} ({t.weight}%)
-                            </div>
-                            <div className="text-slate-500 mt-0.5">{t.sample_focus}</div>
-                          </div>
-                        ))}
-                      </div>
+                {(!showFullTopicEditor || syllabusMode === "select") && selectedCurriculum && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+                    <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-blue-600" />
+                      Primary Track Competencies ({selectedCurriculum.parsed_topics_json.length})
                     </div>
-                  )
-                ) : (
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+
+                    {assessmentMode !== "LIVE_INTERVIEW" && oaPattern === "CAMPUS_STANDARD" && (
+                      <div className="bg-amber-50/80 border border-amber-200 rounded-lg p-3 space-y-1.5 text-xs">
+                        <div className="font-bold text-amber-900">
+                          OA Section A — Aptitude &amp; Reasoning (70% of MCQs)
+                        </div>
+                        <ul className="space-y-1 text-[11px] text-slate-700 leading-snug">
+                          <li>
+                            <span className="font-semibold text-slate-900">
+                              Quantitative Aptitude (35%):
+                            </span>{" "}
+                            Percentages, Profit &amp; Loss, Ratio &amp; Proportion, Time &amp; Work,
+                            Time/Speed/Distance, Probability &amp; P&amp;C.
+                          </li>
+                          <li>
+                            <span className="font-semibold text-slate-900">
+                              Logical Reasoning (35%):
+                            </span>{" "}
+                            Number/Letter Series, Coding-Decoding, Blood Relations, Direction Sense,
+                            Seating Arrangements &amp; Syllogisms.
+                          </li>
+                          <li>
+                            <span className="font-semibold text-slate-900">
+                              Technical &amp; Output Prediction (30%):
+                            </span>{" "}
+                            Mapped to the active company/track topics.
+                          </li>
+                        </ul>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {selectedCurriculum.parsed_topics_json.map((t, i) => (
+                        <div
+                          key={i}
+                          className="bg-white border border-slate-200 rounded-lg p-2 text-xs"
+                        >
+                          <div className="font-semibold text-slate-800">
+                            {t.topic} ({t.weight}%)
+                          </div>
+                          <div className="text-slate-500 mt-0.5">{t.sample_focus}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {showFullTopicEditor && syllabusMode !== "select" && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
                     <input
                       type="text"
                       value={customTitle}
                       onChange={(e) => setCustomTitle(e.target.value)}
                       placeholder="Track Title (e.g., Semester 6 CS Syllabus)"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
                     />
                     {syllabusMode === "custom_text" ? (
                       <textarea
@@ -1075,7 +1193,7 @@ export const CreateAssessment: React.FC = () => {
                         value={customText}
                         onChange={(e) => setCustomText(e.target.value)}
                         placeholder="Paste syllabus or job description..."
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
                       />
                     ) : (
                       <input
@@ -1092,7 +1210,7 @@ export const CreateAssessment: React.FC = () => {
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer"
                     >
                       {parsingSyllabus && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      Parse & Attach Syllabus
+                      Parse &amp; Attach Syllabus
                     </button>
                   </div>
                 )}
